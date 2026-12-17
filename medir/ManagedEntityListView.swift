@@ -1,0 +1,259 @@
+//
+//  ManagedEntityListView.swift
+//  medir
+//
+//  Created by Connor Link on 12/17/26.
+//
+
+import SwiftUI
+
+struct ManagedEntityListView<Item: Identifiable & AnyObject, RowContent: View, TrailingToolbar: View>: View {
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+
+    @Binding var items: [Item]
+    let navigationTitle: String
+    let entitySingularName: String
+    let entityPluralName: String
+    let searchPrompt: String
+    let addButtonLabel: String
+    let emptyDescription: String
+
+    let searchableText: (Item) -> String
+    let makeNewItem: () -> Item
+    let finalizeItem: (Item, [Item]) -> Void
+    let onExport: (Item) -> Void
+    let onSelect: (Item) -> Void
+    let rowContent: (Item, FocusState<Item.ID?>.Binding, @escaping () -> Void) -> RowContent
+    let trailingToolbar: () -> TrailingToolbar
+
+    @State private var searchText: String = ""
+    @State private var itemPendingDeletion: Item?
+    @State private var isDeleteDialogPresented: Bool = false
+    @FocusState private var focusedItemID: Item.ID?
+
+    init(
+        items: Binding<[Item]>,
+        navigationTitle: String,
+        entitySingularName: String,
+        entityPluralName: String,
+        searchPrompt: String,
+        addButtonLabel: String,
+        emptyDescription: String,
+        searchableText: @escaping (Item) -> String,
+        makeNewItem: @escaping () -> Item,
+        finalizeItem: @escaping (Item, [Item]) -> Void,
+        onExport: @escaping (Item) -> Void = { _ in },
+        onSelect: @escaping (Item) -> Void = { _ in },
+        @ViewBuilder rowContent: @escaping (Item, FocusState<Item.ID?>.Binding, @escaping () -> Void) -> RowContent,
+        @ViewBuilder trailingToolbar: @escaping () -> TrailingToolbar = { EmptyView() }
+    ) {
+        self._items = items
+        self.navigationTitle = navigationTitle
+        self.entitySingularName = entitySingularName
+        self.entityPluralName = entityPluralName
+        self.searchPrompt = searchPrompt
+        self.addButtonLabel = addButtonLabel
+        self.emptyDescription = emptyDescription
+        self.searchableText = searchableText
+        self.makeNewItem = makeNewItem
+        self.finalizeItem = finalizeItem
+        self.onExport = onExport
+        self.onSelect = onSelect
+        self.rowContent = rowContent
+        self.trailingToolbar = trailingToolbar
+    }
+
+    private var trimmedSearch: String {
+        searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var filteredItems: [Item] {
+        guard !trimmedSearch.isEmpty else { return items }
+        return items.filter {
+            searchableText($0).localizedCaseInsensitiveContains(trimmedSearch)
+        }
+    }
+
+    private var countHeaderTitle: String {
+        let countLabel = filteredItems.count == 1
+            ? "1 \(entitySingularName)"
+            : "\(filteredItems.count) \(entityPluralName)"
+        return countLabel + (!trimmedSearch.isEmpty ? " - filtering \"\(trimmedSearch)\"" : "")
+    }
+
+    var body: some View {
+        entityList
+            .navigationTitle(navigationTitle)
+            .toolbarTitleDisplayMode(.inlineLarge)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    trailingToolbar()
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                bottomSearchAndCreateBar
+            }
+            .confirmationDialog(
+                "Delete \(entitySingularName)?",
+                isPresented: $isDeleteDialogPresented,
+                presenting: itemPendingDeletion
+            ) { item in
+                let title = searchableText(item)
+                Button("Delete \"\(title)\"", role: .destructive) {
+                    deleteItem(item)
+                }
+                Button("Cancel", role: .cancel) {
+                    itemPendingDeletion = nil
+                }
+            } message: { item in
+                let title = searchableText(item)
+                Text("This will permanently remove \"\(title)\" and cannot be undone.")
+            }
+            .onChange(of: isDeleteDialogPresented) { _, isPresented in
+                if !isPresented {
+                    itemPendingDeletion = nil
+                }
+            }
+            .onChange(of: focusedItemID) { oldID, newID in
+                handleFocusChange(from: oldID, to: newID)
+            }
+    }
+
+    private func handleFocusChange(from oldID: Item.ID?, to newID: Item.ID?) {
+        guard let oldID, oldID != newID else { return }
+        guard let oldItem = items.first(where: { $0.id == oldID }) else { return }
+        finalizeItem(oldItem, items)
+    }
+
+    private var entityList: some View {
+        List {
+            Section {
+                if filteredItems.isEmpty {
+                    emptyStateView
+                        .listRowBackground(Color.clear)
+                } else {
+                    ForEach(filteredItems) { item in
+                        rowContent(item, $focusedItemID) {
+                            finalizeItem(item, items)
+                            focusedItemID = nil
+                        }
+                        .contentShape(Rectangle())
+                        .onTapGesture {
+                            if focusedItemID != item.id {
+                                onSelect(item)
+                            }
+                        }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                            Button {
+                                itemPendingDeletion = item
+                                isDeleteDialogPresented = true
+                            } label: {
+                                Label("Delete", systemImage: "trash")
+                            }
+                            .tint(.red)
+
+                            Button {
+                                onExport(item)
+                            } label: {
+                                Label("Export", systemImage: "square.and.arrow.up")
+                            }
+                            .tint(.accentColor)
+                        }
+                    }
+                }
+            } header: {
+                Text(countHeaderTitle)
+                    .font(.title3.weight(.semibold))
+                    .foregroundStyle(.primary)
+                    .textCase(nil)
+                    .padding(.bottom, 4)
+            }
+        }
+        .listStyle(.insetGrouped)
+        .frame(maxWidth: horizontalSizeClass == .regular ? 840 : .infinity)
+        .frame(maxWidth: .infinity)
+    }
+
+    @ViewBuilder
+    private var emptyStateView: some View {
+        if trimmedSearch.isEmpty {
+            ContentUnavailableView(
+                "No \(entityPluralName)",
+                systemImage: "folder.badge.questionmark",
+                description: Text(emptyDescription)
+            )
+        } else {
+            ContentUnavailableView.search(text: searchText)
+        }
+    }
+
+    private var bottomSearchAndCreateBar: some View {
+        GlassEffectContainer(spacing: 10) {
+            HStack(spacing: 10) {
+                HStack(spacing: 8) {
+                    Image(systemName: "magnifyingglass")
+                        .foregroundStyle(.secondary)
+                        .font(.body.weight(.medium))
+
+                    TextField(searchPrompt, text: $searchText)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                        .submitLabel(.search)
+
+                    if !searchText.isEmpty {
+                        Button {
+                            searchText = ""
+                        } label: {
+                            Image(systemName: "xmark.circle.fill")
+                                .foregroundStyle(.secondary)
+                                .font(.body)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Clear search")
+                    }
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 11)
+                .glassEffect(.regular.interactive(), in: Capsule())
+
+                Button {
+                    createNewItem()
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 28, height: 28)
+                }
+                .buttonStyle(.glass)
+                .buttonBorderShape(.circle)
+                .accessibilityLabel(addButtonLabel)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .frame(maxWidth: horizontalSizeClass == .regular ? 840 : .infinity)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func createNewItem() {
+        if !searchText.isEmpty {
+            searchText = ""
+        }
+
+        let newItem = makeNewItem()
+        let newItemID = newItem.id
+        withAnimation {
+            items.insert(newItem, at: 0)
+        }
+
+        Task { @MainActor in
+            focusedItemID = newItemID
+        }
+    }
+
+    private func deleteItem(_ item: Item) {
+        withAnimation {
+            items.removeAll { $0.id == item.id }
+        }
+        itemPendingDeletion = nil
+    }
+}
