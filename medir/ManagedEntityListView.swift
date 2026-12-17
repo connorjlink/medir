@@ -19,7 +19,7 @@ struct ManagedEntityListView<Item: Identifiable & AnyObject, RowContent: View, T
     let emptyDescription: String
 
     let searchableText: (Item) -> String
-    let makeNewItem: () -> Item
+    let onCreate: (@escaping (Item) -> Void) -> Void
     let finalizeItem: (Item, [Item]) -> Void
     let onExport: (Item) -> Void
     let onSelect: (Item) -> Void
@@ -40,7 +40,7 @@ struct ManagedEntityListView<Item: Identifiable & AnyObject, RowContent: View, T
         addButtonLabel: String,
         emptyDescription: String,
         searchableText: @escaping (Item) -> String,
-        makeNewItem: @escaping () -> Item,
+        onCreate: @escaping (@escaping (Item) -> Void) -> Void,
         finalizeItem: @escaping (Item, [Item]) -> Void,
         onExport: @escaping (Item) -> Void = { _ in },
         onSelect: @escaping (Item) -> Void = { _ in },
@@ -55,7 +55,7 @@ struct ManagedEntityListView<Item: Identifiable & AnyObject, RowContent: View, T
         self.addButtonLabel = addButtonLabel
         self.emptyDescription = emptyDescription
         self.searchableText = searchableText
-        self.makeNewItem = makeNewItem
+        self.onCreate = onCreate
         self.finalizeItem = finalizeItem
         self.onExport = onExport
         self.onSelect = onSelect
@@ -217,7 +217,9 @@ struct ManagedEntityListView<Item: Identifiable & AnyObject, RowContent: View, T
                 .glassEffect(.regular.interactive(), in: Capsule())
 
                 Button {
-                    createNewItem()
+                    onCreate { newItem in
+                        completeCreation(newItem)
+                    }
                 } label: {
                     Image(systemName: "plus")
                         .font(.body.weight(.semibold))
@@ -233,13 +235,12 @@ struct ManagedEntityListView<Item: Identifiable & AnyObject, RowContent: View, T
         .frame(maxWidth: horizontalSizeClass == .regular ? 840 : .infinity)
         .frame(maxWidth: .infinity)
     }
-
-    private func createNewItem() {
+    
+    private func completeCreation(_ newItem: Item) {
         if !searchText.isEmpty {
             searchText = ""
         }
 
-        let newItem = makeNewItem()
         let newItemID = newItem.id
         withAnimation {
             items.insert(newItem, at: 0)

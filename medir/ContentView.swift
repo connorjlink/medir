@@ -6,24 +6,36 @@
 //
 
 import SwiftUI
+import Observation
 
 @Observable
-final class Project: Identifiable {
+final class Project: Identifiable, Hashable {
     let id: UUID
     var name: String
     var measurementSeriesCount: Int
     var lastModified: String
+    var series: [MeasurementSeries]
 
     init(
         id: UUID = UUID(),
         name: String,
         measurementSeriesCount: Int,
-        lastModified: String
+        lastModified: String,
+        series: [MeasurementSeries] = MeasurementSeries.sampleSeries
     ) {
         self.id = id
         self.name = name
         self.measurementSeriesCount = measurementSeriesCount
         self.lastModified = lastModified
+        self.series = series
+    }
+    
+    static func == (lhs: Project, rhs: Project) -> Bool {
+        lhs.id == rhs.id
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
     }
 
     static var sampleProjects: [Project] {
@@ -40,191 +52,164 @@ final class Project: Identifiable {
 }
 
 struct ContentView: View {
-    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
-
     @State private var projects: [Project] = Project.sampleProjects
-    @State private var searchText: String = ""
-    @State private var projectPendingDeletion: Project?
-    @State private var isDeleteDialogPresented: Bool = false
-
-    private var trimmedSearch: String {
-        return searchText.trimmingCharacters(in: .whitespacesAndNewlines)
-    }
-    
-    private var filteredProjects: [Project] {
-        guard !trimmedSearch.isEmpty else {
-            return projects
-        }
-        return projects.filter { $0.name.localizedCaseInsensitiveContains(trimmedSearch) }
-    }
-
-    private var projectsCountTitle: String {
-        (filteredProjects.count == 1 ? "1 Project" : "\(filteredProjects.count) Projects") + (!trimmedSearch.isEmpty ? " - filtering \"\(trimmedSearch)\"" : "")
-    }
+    @State private var selectedProject: Project?
 
     var body: some View {
         NavigationStack {
-            projectsList
-                .navigationTitle("Medir")
-                .toolbarTitleDisplayMode(.inlineLarge)
-                .toolbar {
-                    ToolbarItem(placement: .topBarTrailing) {
-                        Button {
-                            // TODO: Stub — open settings
-                        } label: {
-                            Image(systemName: "gearshape")
-                        }
-                        .accessibilityLabel("Settings")
+            ManagedEntityListView(
+                items: $projects,
+                navigationTitle: "Medir",
+                entitySingularName: "Project",
+                entityPluralName: "Projects",
+                searchPrompt: "Search projects",
+                addButtonLabel: "Add Project",
+                emptyDescription: "Tap + to create a new project.",
+                searchableText: \.name,
+                onCreate: { completeCreate in
+                    let newProject = Project(
+                        name: "",
+                        measurementSeriesCount: 0,
+                        lastModified: formattedToday(),
+                        series: []
+                    )
+                    completeCreate(newProject)
+                },
+                finalizeItem: { project, allProjects in
+                    finalizeTitle(
+                        for: project,
+                        currentName: project.name,
+                        existingNames: Set(allProjects.map(\.name)),
+                        defaultPrefix: "New Project"
+                    ) { project.name = $0 }
+                },
+                onExport: { _ in
+                    // TODO: Stub — export/share project
+                },
+                onSelect: { project in
+                    selectedProject = project
+                },
+                rowContent: { project, focusedID, onCommit in
+                    ProjectCardRow(
+                        project: project,
+                        focusedProjectID: focusedID,
+                        onCommitName: onCommit
+                    )
+                },
+                trailingToolbar: {
+                    Button {
+                        // TODO: Stub — open settings
+                    } label: {
+                        Image(systemName: "gearshape")
                     }
+                    .accessibilityLabel("Settings")
                 }
-                .safeAreaInset(edge: .bottom) {
-                    bottomSearchAndCreateBar
-                }
-                .confirmationDialog(
-                    "Delete Project?",
-                    isPresented: $isDeleteDialogPresented,
-                    presenting: projectPendingDeletion
-                ) { project in
-                    Button("Delete \"\(project.name)\"", role: .destructive) {
-                        deleteProject(project)
-                    }
-                    Button("Cancel", role: .cancel) {
-                        projectPendingDeletion = nil
-                    }
-                } message: { project in
-                    Text("This will permanently remove \"\(project.name)\" and cannot be undone.")
-                }
-                .onChange(of: isDeleteDialogPresented) { _, isPresented in
-                    if !isPresented {
-                        projectPendingDeletion = nil
-                    }
-                }
-        }
-    }
-
-    private var projectsList: some View {
-        List {
-            Section {
-                if filteredProjects.isEmpty {
-                    emptyStateView
-                        .listRowBackground(Color.clear)
-                } else {
-                    ForEach(filteredProjects) { project in
-                        ProjectCardRow(
-                            project: project,
-                            onTap: {
-                                // TODO: Stub — edit project
-                            }
-                        )
-                        .swipeActions(edge: .trailing, allowsFullSwipe: false) {
-                            Button {
-                                projectPendingDeletion = project
-                                isDeleteDialogPresented = true
-                            } label: {
-                                Label("Delete", systemImage: "trash")
-                            }
-                            .tint(.red)
-
-                            Button {
-                                // TODO: Stub — export/share project
-                            } label: {
-                                Label("Export", systemImage: "square.and.arrow.up")
-                            }
-                            .tint(.accentColor)
-                        }
-                    }
-                }
-            } header: {
-                Text(projectsCountTitle)
-                    .font(.title3.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .textCase(nil)
-                    .padding(.bottom, 4)
-            }
-        }
-        .listStyle(.insetGrouped)
-        .frame(maxWidth: horizontalSizeClass == .regular ? 840 : .infinity)
-        .frame(maxWidth: .infinity)
-    }
-
-    @ViewBuilder
-    private var emptyStateView: some View {
-        if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-            ContentUnavailableView(
-                "No Projects",
-                systemImage: "folder.badge.questionmark",
-                description: Text("Tap + to create a new grading and sod project.")
             )
-        } else {
-            ContentUnavailableView.search(text: searchText)
-        }
-    }
-
-    private var bottomSearchAndCreateBar: some View {
-        GlassEffectContainer(spacing: 10) {
-            HStack(spacing: 10) {
-                HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass")
-                        .foregroundStyle(.secondary)
-                        .font(.body.weight(.medium))
-
-                    TextField("Search projects", text: $searchText)
-                        .textInputAutocapitalization(.never)
-                        .autocorrectionDisabled()
-                        .submitLabel(.search)
-
-                    if !searchText.isEmpty {
-                        Button {
-                            searchText = ""
-                        } label: {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.secondary)
-                                .font(.body)
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel("Clear search")
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.vertical, 11)
-                .glassEffect(.regular.interactive(), in: Capsule())
-
-                Button {
-                    // TODO: Stub — add new project
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.body.weight(.semibold))
-                        .frame(width: 28, height: 28)
-                }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                .accessibilityLabel("Add Project")
+            .navigationDestination(item: $selectedProject) { project in
+                MeasurementSeriesView(project: project)
             }
         }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .frame(maxWidth: horizontalSizeClass == .regular ? 840 : .infinity)
-        .frame(maxWidth: .infinity)
-    }
-
-    private func deleteProject(_ project: Project) {
-        withAnimation {
-            projects.removeAll { $0.id == project.id }
-        }
-        projectPendingDeletion = nil
     }
 }
 
-private struct ProjectCardRow: View {
-    let project: Project
-    let onTap: () -> Void
+struct MeasurementSeriesView: View {
+    @Bindable var project: Project
+
+    @State private var selectedSeries: MeasurementSeries?
+    @State private var isKindDialogPresented: Bool = false
+    @State private var pendingCreationCompletion: ((MeasurementSeries) -> Void)?
 
     var body: some View {
+        ManagedEntityListView(
+            items: $project.series,
+            navigationTitle: project.name,
+            entitySingularName: "Measurement Series",
+            entityPluralName: "Measurement Series",
+            searchPrompt: "Search measurement series",
+            addButtonLabel: "Add Measurement Series",
+            emptyDescription: "Tap + to create a new measurement series.",
+            searchableText: \.name,
+            onCreate: { completeCreate in
+                pendingCreationCompletion = completeCreate
+                isKindDialogPresented = true
+            },
+            finalizeItem: { series, allSeries in
+                finalizeTitle(
+                    for: series,
+                    currentName: series.name,
+                    existingNames: Set(allSeries.map(\.name)),
+                    defaultPrefix: "New Series"
+                ) { series.name = $0 }
+                project.measurementSeriesCount = project.series.count
+            },
+            onExport: { _ in
+                // TODO: Stub — export/share measurement series
+            },
+            onSelect: { series in
+                selectedSeries = series
+            },
+            rowContent: { series, focusedID, onCommit in
+                MeasurementSeriesRow(
+                    series: series,
+                    focusedSeriesID: focusedID,
+                    onCommitName: onCommit
+                )
+            }
+        )
+        .navigationDestination(item: $selectedSeries) { series in
+            SeriesDetailRouterView(series: series)
+        }
+        .confirmationDialog(
+            "New Measurement Series",
+            isPresented: $isKindDialogPresented
+        ) {
+            Button("Distance") {
+                createSeries(kind: .distance)
+            }
+            Button("Area") {
+                createSeries(kind: .area)
+            }
+            Button("Cancel", role: .cancel) {
+                pendingCreationCompletion = nil
+            }
+        } message: {
+            Text("Choose whether this series records distance or area measurements.")
+        }
+        .onChange(of: isKindDialogPresented) { _, isPresented in
+            if !isPresented {
+                pendingCreationCompletion = nil
+            }
+        }
+    }
+
+    private func createSeries(kind: MeasurementKind) {
+        guard let completeCreate = pendingCreationCompletion else { return }
+        pendingCreationCompletion = nil
+
+        let newSeries = MeasurementSeries(
+            name: "",
+            kind: kind,
+            measurements: [],
+            lastModified: formattedToday()
+        )
+        completeCreate(newSeries)
+    }
+}
+
+
+private struct ProjectCardRow: View {
+    @Bindable var project: Project
+    var focusedProjectID: FocusState<UUID?>.Binding
+    let onCommitName: () -> Void
+    // remember 260
+    var body: some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(project.name)
+            TextField("Project Name", text: $project.name)
                 .font(.headline)
                 .foregroundStyle(.primary)
-                .lineLimit(1)
+                .submitLabel(.done)
+                .focused(focusedProjectID, equals: project.id)
+                .onSubmit(onCommitName)
 
             Text("\(project.measurementSeriesCount) Measurement Series")
                 .font(.subheadline)
@@ -236,15 +221,65 @@ private struct ProjectCardRow: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 6)
-        .contentShape(Rectangle())
-        .onTapGesture(perform: onTap)
     }
 }
 
-#Preview("iPhone") {
+private struct MeasurementSeriesRow: View {
+    @Bindable var series: MeasurementSeries
+    var focusedSeriesID: FocusState<UUID?>.Binding
+    let onCommitName: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            TextField("Series Name", text: $series.name)
+                .font(.headline)
+                .foregroundStyle(.primary)
+                .submitLabel(.done)
+                .focused(focusedSeriesID, equals: series.id)
+                .onSubmit(onCommitName)
+
+            Text("\(series.kind.title) • \(series.measurements.count) Measurements")
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+
+            Text("Last Modified: \(series.lastModified)")
+                .font(.footnote)
+                .foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.vertical, 6)
+    }
+}
+
+private func finalizeTitle<T: Identifiable>(
+    for item: T,
+    currentName: String,
+    existingNames: Set<String>,
+    defaultPrefix: String,
+    assign: (String) -> Void
+) {
+    let trimmed = currentName.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.isEmpty {
+        var counter = 1
+        while existingNames.contains("\(defaultPrefix) \(counter)") {
+            counter += 1
+        }
+        assign("\(defaultPrefix) \(counter)")
+    } else {
+        assign(trimmed)
+    }
+}
+
+private func formattedToday() -> String {
+    Date.now.formatted(.dateTime.month(.abbreviated).day(.twoDigits))
+}
+
+#Preview("Projects") {
     ContentView()
 }
 
-#Preview("iPad", traits: .landscapeLeft) {
-    ContentView()
+#Preview("Measurement Series") {
+    NavigationStack {
+        MeasurementSeriesView(project: Project.sampleProjects[0])
+    }
 }
