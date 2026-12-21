@@ -15,6 +15,7 @@ enum HistoryDrawerPosition: CaseIterable {
 
 struct MeasurementEntryWorkspaceView<InputFields: View>: View {
     @Bindable var series: MeasurementSeries
+    @AppStorage("measurementUnit") private var measurementUnit = MeasurementUnit.feet.rawValue
     let onCancelInputs: () -> Void
     let onContinueInput: () -> Bool
     let onOpenStatistics: () -> Void
@@ -28,6 +29,10 @@ struct MeasurementEntryWorkspaceView<InputFields: View>: View {
     @State private var isKeyboardVisible: Bool = false
     @State private var lastStrikeBeginDate: Date = .distantPast
     @FocusState private var focusedStrikeField: StrikeFieldID?
+
+    private var selectedUnit: MeasurementUnit {
+        MeasurementUnit.storedValue(measurementUnit)
+    }
 
     private struct StrikeFieldID: Hashable {
         let entryID: UUID
@@ -103,7 +108,7 @@ struct MeasurementEntryWorkspaceView<InputFields: View>: View {
                     series.lastModified = formattedToday()
                 }
             } label: {
-                Text("Continue")
+                Text("Submit")
                     .font(.headline)
                     .padding(.horizontal, 26)
                     .padding(.vertical, 12)
@@ -137,7 +142,7 @@ struct MeasurementEntryWorkspaceView<InputFields: View>: View {
                         onOpenStatistics()
                     } label: {
                         HStack(spacing: 6) {
-                            Text(series.formattedTotalSummary)
+                            Text(series.formattedTotalSummary(for: selectedUnit))
                                 .font(.title3.weight(.semibold))
                                 .foregroundStyle(.primary)
                                 .underline(color: Color(.separator))
@@ -148,7 +153,7 @@ struct MeasurementEntryWorkspaceView<InputFields: View>: View {
                     }
                     .buttonStyle(.plain)
                 } else {
-                    Text(series.formattedTotalSummary)
+                    Text(series.formattedTotalSummary(for: selectedUnit))
                         .font(.title3.weight(.semibold))
                         .foregroundStyle(.primary)
                 }
@@ -209,27 +214,27 @@ struct MeasurementEntryWorkspaceView<InputFields: View>: View {
                     entryIndex: index,
                     slot: "d",
                     number: number,
-                    placeholder: "ft"
+                    placeholder: selectedUnit.label
                 )
             case .area(_, let first, let second):
                 strikeableNumberBox(
                     entryIndex: index,
                     slot: "a",
                     number: first,
-                    placeholder: ""
+                    placeholder: selectedUnit.label
                 )
                 Text("✕")
                 strikeableNumberBox(
                     entryIndex: index,
                     slot: "b",
                     number: second,
-                    placeholder: ""
+                    placeholder: selectedUnit.label
                 )
             }
 
             Spacer(minLength: 4)
 
-            Text(entry.formattedComputedValue)
+            Text(entry.formattedComputedValue(for: selectedUnit))
                 .font(.body.weight(.semibold))
                 .foregroundStyle(.primary)
                 .monospacedDigit()
@@ -256,30 +261,32 @@ struct MeasurementEntryWorkspaceView<InputFields: View>: View {
                     .foregroundStyle(.secondary.opacity(0.75))
                     .strikethrough(true, color: .red)
 
-                Text(session.draftText.isEmpty ? (placeholder.isEmpty ? "000" : placeholder) : session.draftText)
+                HStack(spacing: 4) {
+                    TextField(
+                        placeholder,
+                        text: Binding(
+                            get: { editingSlot?.draftText ?? "" },
+                            set: { editingSlot?.draftText = $0 }
+                        )
+                    )
+                    .keyboardType(.decimalPad)
+                    .textFieldStyle(.plain)
                     .font(.body.weight(.bold))
                     .monospacedDigit()
-                    .lineLimit(1)
-                    .opacity(0)
+                    .foregroundStyle(.primary)
+                    .focused($focusedStrikeField, equals: fieldID)
+                    .fixedSize(horizontal: true, vertical: false)
                     .frame(minWidth: 36)
-                    .overlay(alignment: .leading) {
-                        TextField(
-                            placeholder,
-                            text: Binding(
-                                get: { editingSlot?.draftText ?? "" },
-                                set: { editingSlot?.draftText = $0 }
-                            )
-                        )
-                        .keyboardType(.decimalPad)
-                        .textFieldStyle(.plain)
-                        .font(.body.weight(.bold))
-                        .monospacedDigit()
-                        .foregroundStyle(.primary)
-                        .focused($focusedStrikeField, equals: fieldID)
-                        .onSubmit {
-                            commitAndDismissStrikeEdit()
-                        }
+                    .onSubmit {
+                        commitAndDismissStrikeEdit()
                     }
+
+                    if !session.draftText.isEmpty {
+                        Text(placeholder)
+                            .font(.body.weight(.bold))
+                            .foregroundStyle(.secondary)
+                    }
+                }
             } else {
                 if let struck = number.struckValue {
                     Text(struck.formatted(.number.precision(.fractionLength(0...2))))

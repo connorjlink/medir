@@ -84,13 +84,13 @@ final class MeasurementSeries: Identifiable, Hashable {
         measurements.reduce(0) { $0 + $1.computedValue }
     }
 
-    var formattedTotalSummary: String {
+    func formattedTotalSummary(for unit: MeasurementUnit) -> String {
         let formatted = totalValue.formatted(.number.precision(.fractionLength(0...2)))
         switch kind {
         case .distance:
-            return "Distance this series: \(formatted) ft."
+            return "Distance this series: \(formatted) \(unit.label)"
         case .area:
-            return "Area this series: \(formatted) sq. ft."
+            return "Area this series: \(formatted) \(unit.areaLabel)"
         }
     }
 
@@ -161,12 +161,12 @@ enum MeasurementEntry: Identifiable, Equatable {
         }
     }
 
-    var formattedComputedValue: String {
+    func formattedComputedValue(for unit: MeasurementUnit) -> String {
         switch self {
         case .distance:
-            return "\(computedValue.formatted(.number.precision(.fractionLength(0...2)))) ft."
+            return "\(computedValue.formatted(.number.precision(.fractionLength(0...2)))) \(unit.label)"
         case .area:
-            return "\(computedValue.formatted(.number.precision(.fractionLength(0...2)))) sq. ft."
+            return "\(computedValue.formatted(.number.precision(.fractionLength(0...2)))) \(unit.areaLabel)"
         }
     }
 }

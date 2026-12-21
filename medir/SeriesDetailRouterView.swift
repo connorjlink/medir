@@ -25,6 +25,11 @@ struct SeriesDetailRouterView: View {
 struct DistanceSeriesDetailView: View {
     @Bindable var series: MeasurementSeries
     @State private var distanceText: String = ""
+    @AppStorage("measurementUnit") private var measurementUnit = MeasurementUnit.feet.rawValue
+
+    private var selectedUnit: MeasurementUnit {
+        MeasurementUnit.storedValue(measurementUnit)
+    }
 
     var body: some View {
         MeasurementEntryWorkspaceView(
@@ -48,19 +53,17 @@ struct DistanceSeriesDetailView: View {
                 
             }
         ) {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(spacing: 8) {
                 Text("Length")
                     .font(.subheadline.weight(.semibold))
                     .foregroundStyle(.secondary)
 
-                TextField(
-                    "ft.",
-                    text: $distanceText
+                UnitAwareMeasurementField(
+                    text: $distanceText,
+                    unit: selectedUnit,
+                    font: .title2.weight(.semibold)
                 )
                 .keyboardType(.decimalPad)
-                .font(.title2.weight(.semibold))
-                .foregroundStyle(.primary)
-                .multilineTextAlignment(.center)
                 .padding(.vertical, 24)
                 .padding(.horizontal, 16)
                 .frame(maxWidth: .infinity)
@@ -83,7 +86,12 @@ struct AreaSeriesDetailView: View {
     @State private var firstText: String = ""
     @State private var secondText: String = ""
     @State private var isStatisticsPresented: Bool = false
-    @State private var areaPerRoll: Double = 100 // sq. ft.
+    @AppStorage("measurementUnit") private var measurementUnit = MeasurementUnit.feet.rawValue
+    @AppStorage("squareUnitsPerRoll") private var squareUnitsPerRoll = 100.0
+
+    private var selectedUnit: MeasurementUnit {
+        MeasurementUnit.storedValue(measurementUnit)
+    }
 
     private var a: Double {
         Double(firstText.trimmingCharacters(in: .whitespacesAndNewlines)) ?? Double.infinity
@@ -101,7 +109,7 @@ struct AreaSeriesDetailView: View {
     }
     
     private var previewAreaText: String {
-        "Area this measurement: \(areaString) sq. ft."
+        "Area this measurement: \(areaString) \(selectedUnit.areaLabel)"
     }
 
     var body: some View {
@@ -150,7 +158,8 @@ struct AreaSeriesDetailView: View {
                     projectName: projectName,
                     series: series,
                     totalArea: series.totalValue,
-                    areaPerRoll: areaPerRoll,
+                    areaPerRoll: squareUnitsPerRoll,
+                    unit: selectedUnit,
                     onDismiss: {
                         isStatisticsPresented = false
                     }
@@ -166,11 +175,12 @@ struct AreaSeriesDetailView: View {
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(.secondary)
 
-            TextField("ft.", text: text)
+            UnitAwareMeasurementField(
+                text: text,
+                unit: selectedUnit,
+                font: .title3.weight(.semibold)
+            )
                 .keyboardType(.decimalPad)
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(.primary)
-                .multilineTextAlignment(.center)
                 .padding(.vertical, 26)
                 .padding(.horizontal, 12)
                 .frame(maxWidth: .infinity)
@@ -193,13 +203,14 @@ struct AreaStatisticsPopupView: View {
     let series: MeasurementSeries
     let totalArea: Double
     let areaPerRoll: Double
+    let unit: MeasurementUnit
     let onDismiss: () -> Void
 
     @State private var isMessageComposerPresented: Bool = false
     @State private var isMessageUnavailableAlertPresented: Bool = false
 
     private var rolls: Int {
-        guard totalArea.isFinite, totalArea > 0, areaPerRoll > 0 else { return 0 }
+        guard totalArea.isFinite, totalArea > 0, areaPerRoll.isFinite, areaPerRoll > 0 else { return 0 }
         return Int(ceil(totalArea / areaPerRoll))
     }
 
@@ -215,7 +226,7 @@ struct AreaStatisticsPopupView: View {
     private var shareMessageBody: String {
         """
         \(projectName): \(series.name)
-        \(formattedTotalArea) sq. ft.
+        \(formattedTotalArea) \(unit.areaLabel)
         \(rolls) rolls
         \(squares) squares
         """
@@ -229,7 +240,7 @@ struct AreaStatisticsPopupView: View {
                         .font(.title2.weight(.semibold))
                         .foregroundStyle(.primary)
 
-                    Text("\(formattedTotalArea) sq. ft.")
+                    Text("\(formattedTotalArea) \(unit.areaLabel)")
                         .font(.subheadline.weight(.medium))
                         .foregroundStyle(.secondary)
                 }
@@ -260,8 +271,8 @@ struct AreaStatisticsPopupView: View {
             }
 
             HStack(spacing: 14) {
-                statCard(title: "\(rolls) Rolls")
-                statCard(title: "\(squares) Squares")
+                statCard(title: "\(rolls) \(rolls == 1 ? "Roll" : "Rolls")")
+                statCard(title: "\(squares) \(squares == 1 ? "Square" : "Squares")")
             }
         }
         .padding(20)
@@ -326,6 +337,28 @@ struct AreaStatisticsPopupView: View {
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
                     .strokeBorder(Color(.separator).opacity(0.45), lineWidth: 0.5)
             )
+    }
+}
+
+private struct UnitAwareMeasurementField: View {
+    @Binding var text: String
+    let unit: MeasurementUnit
+    let font: Font
+
+    var body: some View {
+        TextField(unit.label, text: $text)
+            .font(font)
+            .foregroundStyle(.primary)
+            .multilineTextAlignment(.center)
+            .padding(.trailing, text.isEmpty ? 0 : 38)
+            .overlay(alignment: .trailing) {
+                if !text.isEmpty {
+                    Text(unit.label)
+                        .font(font)
+                        .foregroundStyle(.secondary)
+                        .padding(.trailing, 18)
+                }
+            }
     }
 }
 

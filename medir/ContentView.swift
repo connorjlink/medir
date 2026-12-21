@@ -54,6 +54,7 @@ final class Project: Identifiable, Hashable {
 struct ContentView: View {
     @State private var projects: [Project] = Project.sampleProjects
     @State private var selectedProject: Project?
+    @State private var isSettingsPresented = false
 
     var body: some View {
         NavigationStack {
@@ -84,7 +85,7 @@ struct ContentView: View {
                     ) { project.name = $0 }
                 },
                 onExport: { _ in
-                    // TODO: Stub — export/share project
+                    // TODO: Stub - export/share project
                 },
                 onSelect: { project in
                     selectedProject = project
@@ -98,13 +99,16 @@ struct ContentView: View {
                 },
                 trailingToolbar: {
                     Button {
-                        // TODO: Stub — open settings
+                        isSettingsPresented = true
                     } label: {
                         Image(systemName: "gearshape")
                     }
                     .accessibilityLabel("Settings")
                 }
             )
+            .navigationDestination(isPresented: $isSettingsPresented) {
+                MeasurementSettingsView()
+            }
             .navigationDestination(item: $selectedProject) { project in
                 MeasurementSeriesView(project: project)
             }
@@ -203,21 +207,28 @@ private struct ProjectCardRow: View {
     let onCommitName: () -> Void
     // remember 260
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            TextField("Project Name", text: $project.name)
-                .font(.headline)
-                .foregroundStyle(.primary)
-                .submitLabel(.done)
-                .focused(focusedProjectID, equals: project.id)
-                .onSubmit(onCommitName)
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                TextField("Project Name", text: $project.name)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                    .submitLabel(.done)
+                    .focused(focusedProjectID, equals: project.id)
+                    .onSubmit(onCommitName)
 
-            Text("\(project.measurementSeriesCount) Measurement Series")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+                Text("\(project.measurementSeriesCount) Measurement Series")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
 
-            Text("Last Modified: \(project.lastModified)")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+                Text("Last Modified: \(project.lastModified)")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 6)
@@ -230,21 +241,28 @@ private struct MeasurementSeriesRow: View {
     let onCommitName: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            TextField("Series Name", text: $series.name)
-                .font(.headline)
-                .foregroundStyle(.primary)
-                .submitLabel(.done)
-                .focused(focusedSeriesID, equals: series.id)
-                .onSubmit(onCommitName)
+        HStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 4) {
+                TextField("Series Name", text: $series.name)
+                    .font(.headline)
+                    .foregroundStyle(.primary)
+                    .submitLabel(.done)
+                    .focused(focusedSeriesID, equals: series.id)
+                    .onSubmit(onCommitName)
 
-            Text("\(series.kind.title) • \(series.measurements.count) Measurements")
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
+                Text("\(series.kind.title) • \(series.measurements.count) Measurements")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
 
-            Text("Last Modified: \(series.lastModified)")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+                Text("Last Modified: \(series.lastModified)")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
+
+            Image(systemName: "chevron.right")
+                .font(.footnote.weight(.semibold))
+                .foregroundStyle(.tertiary)
+                .accessibilityHidden(true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 6)
