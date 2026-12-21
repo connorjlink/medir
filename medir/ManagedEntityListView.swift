@@ -29,7 +29,9 @@ struct ManagedEntityListView<Item: Identifiable & AnyObject, RowContent: View, T
     @State private var searchText: String = ""
     @State private var itemPendingDeletion: Item?
     @State private var isDeleteDialogPresented: Bool = false
+    @State private var lastEditDismissDate: Date = .distantPast
     @FocusState private var focusedItemID: Item.ID?
+    @FocusState private var isSearchFocused: Bool
 
     init(
         items: Binding<[Item]>,
@@ -90,9 +92,16 @@ struct ManagedEntityListView<Item: Identifiable & AnyObject, RowContent: View, T
                     trailingToolbar()
                 }
             }
-            .safeAreaInset(edge: .bottom) {
+            .safeAreaBar(edge: .bottom) {
                 bottomSearchAndCreateBar
             }
+            .background(
+                OutsideTapKeyboardDismisser(
+                    isActive: focusedItemID != nil || isSearchFocused,
+                    onTapOutside: dismissActiveKeyboardAndAcceptEdit
+                )
+                .frame(width: 0, height: 0)
+            )
             .confirmationDialog(
                 "Delete \(entitySingularName)?",
                 isPresented: $isDeleteDialogPresented,
@@ -125,6 +134,18 @@ struct ManagedEntityListView<Item: Identifiable & AnyObject, RowContent: View, T
         finalizeItem(oldItem, items)
     }
 
+    private func dismissActiveKeyboardAndAcceptEdit() {
+        if let activeID = focusedItemID {
+            lastEditDismissDate = .now
+            if let activeItem = items.first(where: { $0.id == activeID }) {
+                finalizeItem(activeItem, items)
+            }
+            focusedItemID = nil
+        }
+        isSearchFocused = false
+        resignFirstResponder()
+    }
+
     private var entityList: some View {
         List {
             Section {
@@ -139,7 +160,11 @@ struct ManagedEntityListView<Item: Identifiable & AnyObject, RowContent: View, T
                         }
                         .contentShape(Rectangle())
                         .onTapGesture {
-                            if focusedItemID != item.id {
+                            if let activeID = focusedItemID {
+                                if activeID != item.id {
+                                    dismissActiveKeyboardAndAcceptEdit()
+                                }
+                            } else if Date.now.timeIntervalSince(lastEditDismissDate) > 0.25 {
                                 onSelect(item)
                             }
                         }
@@ -170,6 +195,8 @@ struct ManagedEntityListView<Item: Identifiable & AnyObject, RowContent: View, T
             }
         }
         .listStyle(.insetGrouped)
+        .scrollDismissesKeyboard(.interactively)
+        .scrollEdgeEffectStyle(.hard, for: .bottom)
         .frame(maxWidth: horizontalSizeClass == .regular ? 840 : .infinity)
         .frame(maxWidth: .infinity)
     }
@@ -196,6 +223,7 @@ struct ManagedEntityListView<Item: Identifiable & AnyObject, RowContent: View, T
                         .font(.body.weight(.medium))
 
                     TextField(searchPrompt, text: $searchText)
+                        .focused($isSearchFocused)
                         .textInputAutocapitalization(.never)
                         .autocorrectionDisabled()
                         .submitLabel(.search)
@@ -258,3 +286,105 @@ struct ManagedEntityListView<Item: Identifiable & AnyObject, RowContent: View, T
         itemPendingDeletion = nil
     }
 }
+func resignFirstResponder() {
+    UIApplication.shared.sendAction(
+        #selector(UIResponder.resignFirstResponder),
+        to: nil,
+        from: nil,
+        for: nil
+    )
+}
+
+struct OutsideTapKeyboardDismisser: UIViewRepresentable {
+    var isActive: Bool
+    var onTapOutside: () -> Void
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(isActive: isActive, onTapOutside: onTapOutside)
+    }
+
+    func makeUIView(context: Context) -> HelperView {
+        let view = HelperView()
+        view.isUserInteractionEnabled = false
+        view.backgroundColor = .clear
+        view.onWindowChange = { [weak coordinator = context.coordinator] window in
+            coordinator?.attach(to: window)
+        }
+        return view
+    }
+
+    func updateUIView(_ uiView: HelperView, context: Context) {
+        context.coordinator.isActive = isActive
+        context.coordinator.onTapOutside = onTapOutside
+        context.coordinator.attach(to: uiView.window)
+    }
+
+    static func dismantleUIView(_ uiView: HelperView, coordinator: Coordinator) {
+        coordinator.detach()
+    }
+
+    final class HelperView: UIView {
+        var onWindowChange: ((UIWindow?) -> Void)?
+
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            onWindowChange?(window)
+        }
+    }
+
+    final class Coordinator: NSObject, UIGestureRecognizerDelegate {
+        var isActive: Bool
+        var onTapOutside: () -> Void
+        private weak var attachedWindow: UIWindow?
+        private var tapRecognizer: UITapGestureRecognizer?
+
+        init(isActive: Bool, onTapOutside: @escaping () -> Void) {
+            self.isActive = isActive
+            self.onTapOutside = onTapOutside
+        }
+
+        func attach(to window: UIWindow?) {
+            guard attachedWindow !== window else { return }
+            detach()
+            guard let window else { return }
+            let recognizer = UITapGestureRecognizer(target: self, action: #selector(handleTap))
+            recognizer.cancelsTouchesInView = false
+            recognizer.delegate = self
+            window.addGestureRecognizer(recognizer)
+            attachedWindow = window
+            tapRecognizer = recognizer
+        }
+
+        func detach() {
+            if let recognizer = tapRecognizer, let window = attachedWindow {
+                window.removeGestureRecognizer(recognizer)
+            }
+            tapRecognizer = nil
+            attachedWindow = nil
+        }
+
+        @objc private func handleTap() {
+            onTapOutside()
+        }
+
+        func gestureRecognizer(_ gestureRecognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
+            guard isActive else { return false }
+            var currentView = touch.view
+            while let view = currentView {
+                if view is UITextField || view is UITextView {
+                    return false
+                }
+                currentView = view.superview
+            }
+            return true
+        }
+
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+        ) -> Bool {
+            true
+        }
+    }
+}
+

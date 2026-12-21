@@ -25,6 +25,14 @@ struct MeasurementEntryWorkspaceView<InputFields: View>: View {
 
     // Active strike-edit state for a specific entry + slot ("d", "a", or "b")
     @State private var editingSlot: StrikeEditSession?
+    @State private var isKeyboardVisible: Bool = false
+    @State private var lastStrikeBeginDate: Date = .distantPast
+    @FocusState private var focusedStrikeField: StrikeFieldID?
+
+    private struct StrikeFieldID: Hashable {
+        let entryID: UUID
+        let slot: String
+    }
 
     private struct StrikeEditSession: Equatable {
         let entryID: UUID
@@ -38,10 +46,7 @@ struct MeasurementEntryWorkspaceView<InputFields: View>: View {
             let totalHeight = proxy.size.height
 
             ZStack(alignment: .bottom) {
-                // Main upper entry workspace
                 VStack(spacing: 18) {
-                    topSeriesBar
-
                     inputFields()
 
                     actionButtonsRow
@@ -51,34 +56,37 @@ struct MeasurementEntryWorkspaceView<InputFields: View>: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 12)
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                .contentShape(Rectangle())
-                .onTapGesture {
-                    cancelActiveStrikeEdit()
-                }
 
-                // Pull-up history drawer
                 historyDrawer(totalHeight: totalHeight)
             }
         }
+        .ignoresSafeArea(.keyboard)
         .background(
             Color(.systemGroupedBackground)
                 .ignoresSafeArea()
         )
+        .background(
+            OutsideTapKeyboardDismisser(
+                isActive: editingSlot != nil || focusedStrikeField != nil || isKeyboardVisible,
+                onTapOutside: handleOutsideTap
+            )
+            .frame(width: 0, height: 0)
+        )
+        .navigationTitle(series.name)
+        .toolbarTitleDisplayMode(.inlineLarge)
         .navigationBarBackButtonHidden(false)
-    }
-
-    private var topSeriesBar: some View {
-        Text("Series: \(series.name)")
-            .font(.headline)
-            .foregroundStyle(.primary)
-            .lineLimit(1)
-            .truncationMode(.tail)
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
+            isKeyboardVisible = true
+        }
+        .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
+            isKeyboardVisible = false
+        }
     }
 
     private var actionButtonsRow: some View {
         HStack(spacing: 16) {
             Button {
-                cancelActiveStrikeEdit()
+                commitAndDismissStrikeEdit()
                 onCancelInputs()
             } label: {
                 Text("Cancel")
@@ -90,7 +98,7 @@ struct MeasurementEntryWorkspaceView<InputFields: View>: View {
             .buttonBorderShape(.capsule)
 
             Button {
-                cancelActiveStrikeEdit()
+                commitAndDismissStrikeEdit()
                 if onContinueInput() {
                     series.lastModified = formattedToday()
                 }
@@ -125,7 +133,7 @@ struct MeasurementEntryWorkspaceView<InputFields: View>: View {
             Group {
                 if series.kind == .area {
                     Button {
-                        cancelActiveStrikeEdit()
+                        commitAndDismissStrikeEdit()
                         onOpenStatistics()
                     } label: {
                         HStack(spacing: 6) {
@@ -162,6 +170,7 @@ struct MeasurementEntryWorkspaceView<InputFields: View>: View {
                 .padding(.bottom, 24)
             }
             .scrollIndicators(.visible)
+            .scrollDismissesKeyboard(.interactively)
         }
         .frame(maxWidth: .infinity)
         .frame(height: currentHeight)
@@ -207,13 +216,14 @@ struct MeasurementEntryWorkspaceView<InputFields: View>: View {
                     entryIndex: index,
                     slot: "a",
                     number: first,
-                    placeholder: "m1"
+                    placeholder: ""
                 )
+                Text("✕")
                 strikeableNumberBox(
                     entryIndex: index,
                     slot: "b",
                     number: second,
-                    placeholder: "m2"
+                    placeholder: ""
                 )
             }
 
@@ -236,6 +246,7 @@ struct MeasurementEntryWorkspaceView<InputFields: View>: View {
     ) -> some View {
         let entryID = series.measurements[entryIndex].id
         let isEditingThis = editingSlot?.entryID == entryID && editingSlot?.slot == slot
+        let fieldID = StrikeFieldID(entryID: entryID, slot: slot)
 
         HStack(spacing: 6) {
             if isEditingThis, let session = editingSlot {
@@ -245,21 +256,30 @@ struct MeasurementEntryWorkspaceView<InputFields: View>: View {
                     .foregroundStyle(.secondary.opacity(0.75))
                     .strikethrough(true, color: .red)
 
-                TextField(
-                    placeholder,
-                    text: Binding(
-                        get: { editingSlot?.draftText ?? "" },
-                        set: { editingSlot?.draftText = $0 }
-                    )
-                )
-                .keyboardType(.decimalPad)
-                .textFieldStyle(.plain)
-                .font(.body.weight(.bold))
-                .foregroundStyle(.primary)
-                .frame(minWidth: 44)
-                .onSubmit {
-                    commitActiveStrikeEdit()
-                }
+                Text(session.draftText.isEmpty ? (placeholder.isEmpty ? "000" : placeholder) : session.draftText)
+                    .font(.body.weight(.bold))
+                    .monospacedDigit()
+                    .lineLimit(1)
+                    .opacity(0)
+                    .frame(minWidth: 36)
+                    .overlay(alignment: .leading) {
+                        TextField(
+                            placeholder,
+                            text: Binding(
+                                get: { editingSlot?.draftText ?? "" },
+                                set: { editingSlot?.draftText = $0 }
+                            )
+                        )
+                        .keyboardType(.decimalPad)
+                        .textFieldStyle(.plain)
+                        .font(.body.weight(.bold))
+                        .monospacedDigit()
+                        .foregroundStyle(.primary)
+                        .focused($focusedStrikeField, equals: fieldID)
+                        .onSubmit {
+                            commitAndDismissStrikeEdit()
+                        }
+                    }
             } else {
                 if let struck = number.struckValue {
                     Text(struck.formatted(.number.precision(.fractionLength(0...2))))
@@ -285,22 +305,49 @@ struct MeasurementEntryWorkspaceView<InputFields: View>: View {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(Color(.separator).opacity(0.5), lineWidth: 0.5)
         )
+        .contentShape(Rectangle())
         .onTapGesture {
             beginStrikeEdit(entryID: entryID, slot: slot, currentValue: number.value)
         }
     }
 
     private func beginStrikeEdit(entryID: UUID, slot: String, currentValue: Double) {
-        if let existing = editingSlot, !(existing.entryID == entryID && existing.slot == slot) {
-            // Clicking another box cancels the previous uncommitted edit
-            cancelActiveStrikeEdit()
+        let fieldID = StrikeFieldID(entryID: entryID, slot: slot)
+        if let existing = editingSlot {
+            if existing.entryID == entryID && existing.slot == slot {
+                lastStrikeBeginDate = .now
+                focusedStrikeField = fieldID
+                return
+            }
+            // Clicking another box accepts the previous valid edit first
+            commitActiveStrikeEdit()
         }
+
+        lastStrikeBeginDate = .now
         editingSlot = StrikeEditSession(
             entryID: entryID,
             slot: slot,
             originalValue: currentValue,
             draftText: ""
         )
+
+        Task { @MainActor in
+            focusedStrikeField = fieldID
+        }
+    }
+
+    private func handleOutsideTap() {
+        // Guard against the tap recognizer firing right after a box's onTapGesture began an edit
+        if Date.now.timeIntervalSince(lastStrikeBeginDate) < 0.15 {
+            return
+        }
+        commitAndDismissStrikeEdit()
+    }
+
+    private func commitAndDismissStrikeEdit() {
+        commitActiveStrikeEdit()
+        focusedStrikeField = nil
+        resignFirstResponder()
     }
 
     private func commitActiveStrikeEdit() {

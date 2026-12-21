@@ -157,7 +157,7 @@ struct MeasurementSeriesView: View {
             }
         )
         .navigationDestination(item: $selectedSeries) { series in
-            SeriesDetailRouterView(series: series)
+            SeriesDetailRouterView(projectName: project.name, series: series)
         }
         .confirmationDialog(
             "New Measurement Series",
