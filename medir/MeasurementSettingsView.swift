@@ -14,7 +14,7 @@ enum MeasurementUnit: String, CaseIterable, Identifiable {
     }
 
     var areaLabel: String {
-        "sq." + label
+        "sq. " + label
     }
 
     static func storedValue(_ rawValue: String) -> MeasurementUnit {

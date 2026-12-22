@@ -157,21 +157,17 @@ struct AreaSeriesDetailView: View {
                     .foregroundStyle(.primary)
             }
         }
-        .background(
-            ModalDialogPresenter(isPresented: $isStatisticsPresented) {
-                AreaStatisticsPopupView(
-                    projectName: projectName,
-                    series: series,
-                    totalArea: series.totalValue,
-                    areaPerRoll: squareUnitsPerRoll,
-                    unit: selectedUnit,
-                    onDismiss: {
-                        isStatisticsPresented = false
-                    }
-                )
-            }
-            .frame(width: 0, height: 0)
-        )
+        .sheet(isPresented: $isStatisticsPresented) {
+            AreaStatisticsSheetView(
+                projectName: projectName,
+                series: series,
+                totalArea: series.totalValue,
+                areaPerRoll: squareUnitsPerRoll,
+                unit: selectedUnit
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
+        }
     }
 
     private func areaInputBox(title: String, text: Binding<String>) -> some View {
@@ -201,7 +197,8 @@ struct AreaSeriesDetailView: View {
     }
 }
 
-struct AreaStatisticsPopupView: View {
+struct AreaStatisticsSheetView: View {
+    @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
 
     let projectName: String
@@ -209,7 +206,6 @@ struct AreaStatisticsPopupView: View {
     let totalArea: Double
     let areaPerRoll: Double
     let unit: MeasurementUnit
-    let onDismiss: () -> Void
 
     @State private var isMessageComposerPresented: Bool = false
     @State private var isMessageUnavailableAlertPresented: Bool = false
@@ -228,6 +224,10 @@ struct AreaStatisticsPopupView: View {
         totalArea.formatted(.number.precision(.fractionLength(0...2)))
     }
 
+    private var formattedAreaPerRoll: String {
+        areaPerRoll.formatted(.number.precision(.fractionLength(0...2)))
+    }
+
     private var shareMessageBody: String {
         """
         \(projectName): \(series.name)
@@ -238,59 +238,45 @@ struct AreaStatisticsPopupView: View {
     }
 
     var body: some View {
-        VStack(spacing: 20) {
-            HStack(spacing: 10) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Area Statistics")
-                        .font(.title2.weight(.semibold))
-                        .foregroundStyle(.primary)
-
-                    Text("\(formattedTotalArea) \(unit.areaLabel)")
-                        .font(.subheadline.weight(.medium))
-                        .foregroundStyle(.secondary)
+        NavigationStack {
+            List {
+                Section("Measurement") {
+                    LabeledContent("Project", value: projectName)
+                    LabeledContent("Series", value: series.name)
+                    LabeledContent("Total area") {
+                        Text("\(formattedTotalArea) \(unit.areaLabel)")
+                            .monospacedDigit()
+                    }
                 }
 
-                Spacer()
-
-                Button {
-                    shareViaMessages()
-                } label: {
-                    Image(systemName: "square.and.arrow.up")
-                        .font(.body.weight(.semibold))
-                        .frame(width: 36, height: 36)
+                Section("Estimated materials") {
+                    LabeledContent("Area per roll") {
+                        Text("\(formattedAreaPerRoll) \(unit.areaLabel)")
+                            .monospacedDigit()
+                    }
+                    LabeledContent(rolls == 1 ? "Roll" : "Rolls", value: "\(rolls)")
+                    LabeledContent(squares == 1 ? "Square" : "Squares", value: "\(squares)")
                 }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                .accessibilityLabel("Share Area Statistics")
-
-                Button {
-                    onDismiss()
-                } label: {
-                    Image(systemName: "xmark")
-                        .font(.body.weight(.semibold))
-                        .frame(width: 36, height: 36)
-                }
-                .buttonStyle(.glass)
-                .buttonBorderShape(.circle)
-                .accessibilityLabel("Close Area Statistics")
             }
-
-            HStack(spacing: 14) {
-                statCard(title: "\(rolls) \(rolls == 1 ? "Roll" : "Rolls")")
-                statCard(title: "\(squares) \(squares == 1 ? "Square" : "Squares")")
+            .listStyle(.insetGrouped)
+            .navigationTitle("Area Statistics")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button {
+                        shareViaMessages()
+                    } label: {
+                        Image(systemName: "square.and.arrow.up")
+                    }
+                    .accessibilityLabel("Share Area Statistics")
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Done") {
+                        dismiss()
+                    }
+                }
             }
         }
-        .padding(20)
-        .frame(maxWidth: 360)
-        .background(
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .fill(Color(.systemGroupedBackground))
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .strokeBorder(Color(.separator).opacity(0.45), lineWidth: 0.5)
-        )
-        .shadow(color: .black.opacity(0.22), radius: 24, y: 10)
         .sheet(isPresented: $isMessageComposerPresented) {
             MessageComposeView(body: shareMessageBody)
                 .ignoresSafeArea()
@@ -326,23 +312,6 @@ struct AreaStatisticsPopupView: View {
         return components.url
     }
 
-    private func statCard(title: String) -> some View {
-        Text(title)
-            .font(.headline)
-            .foregroundStyle(.primary)
-            .multilineTextAlignment(.center)
-            .padding(.vertical, 26)
-            .padding(.horizontal, 12)
-            .frame(maxWidth: .infinity)
-            .background(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(Color(.secondarySystemGroupedBackground))
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .strokeBorder(Color(.separator).opacity(0.45), lineWidth: 0.5)
-            )
-    }
 }
 
 private struct UnitAwareMeasurementField: View {
@@ -364,66 +333,6 @@ private struct UnitAwareMeasurementField: View {
                         .padding(.trailing, 18)
                 }
             }
-    }
-}
-
-private struct ModalDialogPresenter<DialogContent: View>: UIViewControllerRepresentable {
-    @Binding var isPresented: Bool
-    @ViewBuilder let dialogContent: () -> DialogContent
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(isPresented: $isPresented)
-    }
-
-    func makeUIViewController(context: Context) -> UIViewController {
-        let controller = UIViewController()
-        controller.view.backgroundColor = .clear
-        controller.view.isUserInteractionEnabled = false
-        return controller
-    }
-
-    func updateUIViewController(_ uiViewController: UIViewController, context: Context) {
-        context.coordinator.isPresented = $isPresented
-
-        if isPresented {
-            if let existing = context.coordinator.hostedController {
-                existing.rootView = makeRootView()
-            } else if uiViewController.view.window != nil, uiViewController.presentedViewController == nil {
-                let host = UIHostingController(rootView: makeRootView())
-                host.view.backgroundColor = .clear
-                host.modalPresentationStyle = .overFullScreen
-                host.modalTransitionStyle = .crossDissolve
-                context.coordinator.hostedController = host
-                uiViewController.present(host, animated: true)
-            }
-        } else if let existing = context.coordinator.hostedController {
-            context.coordinator.hostedController = nil
-            existing.dismiss(animated: true)
-        }
-    }
-
-    private func makeRootView() -> AnyView {
-        AnyView(
-            ZStack {
-                Color.black.opacity(0.35)
-                    .ignoresSafeArea()
-                    .onTapGesture {
-                        isPresented = false
-                    }
-
-                dialogContent()
-                    .padding(.horizontal, 24)
-            }
-        )
-    }
-
-    final class Coordinator {
-        var isPresented: Binding<Bool>
-        weak var hostedController: UIHostingController<AnyView>?
-
-        init(isPresented: Binding<Bool>) {
-            self.isPresented = isPresented
-        }
     }
 }
 

@@ -8,12 +8,6 @@
 import SwiftUI
 import SwiftData
 
-enum HistoryDrawerPosition: CaseIterable {
-    case closed
-    case halfOpen
-    case open
-}
-
 struct MeasurementEntryWorkspaceView<InputFields: View>: View {
     @Bindable var series: MeasurementSeries
     @Environment(\.modelContext) private var modelContext
@@ -23,9 +17,6 @@ struct MeasurementEntryWorkspaceView<InputFields: View>: View {
     let onContinueInput: () -> Bool
     let onOpenStatistics: () -> Void
     @ViewBuilder let inputFields: () -> InputFields
-
-    @State private var drawerPosition: HistoryDrawerPosition = .halfOpen
-    @State private var dragOffset: CGFloat = 0
 
     // Active strike-edit state for a specific entry + slot ("d", "a", or "b")
     @State private var editingSlot: StrikeEditSession?
@@ -50,25 +41,17 @@ struct MeasurementEntryWorkspaceView<InputFields: View>: View {
     }
 
     var body: some View {
-        GeometryReader { proxy in
-            let totalHeight = proxy.size.height
-
-            ZStack(alignment: .bottom) {
-                VStack(spacing: 18) {
-                    inputFields()
-
-                    actionButtonsRow
-
-                    Spacer(minLength: drawerHeight(for: .closed, totalHeight: totalHeight) + 12)
-                }
+        VStack(spacing: 18) {
+            inputFields()
                 .padding(.horizontal, 16)
-                .padding(.top, 12)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
 
-                historyDrawer(totalHeight: totalHeight)
-            }
+            actionButtonsRow
+                .padding(.horizontal, 16)
+
+            historyList
         }
-        .ignoresSafeArea(.keyboard)
+        .padding(.top, 12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(
             Color(.systemGroupedBackground)
                 .ignoresSafeArea()
@@ -119,91 +102,65 @@ struct MeasurementEntryWorkspaceView<InputFields: View>: View {
         }
     }
 
-    private func historyDrawer(totalHeight: CGFloat) -> some View {
-        let baseHeight = drawerHeight(for: drawerPosition, totalHeight: totalHeight)
-        let currentHeight = max(
-            drawerHeight(for: .closed, totalHeight: totalHeight),
-            min(totalHeight, baseHeight - dragOffset)
-        )
+    private var historyList: some View {
+        List {
+            Section {
+                summaryRow
 
-        return VStack(spacing: 10) {
-            // Drag handle
-            Capsule()
-                .fill(Color(.tertiaryLabel))
-                .frame(width: 44, height: 5)
-                .padding(.top, 10)
-                .onTapGesture {
-                    cycleDrawerPosition()
-                }
-
-            Group {
-                if series.kind == .area {
-                    Button {
-                        commitAndDismissStrikeEdit()
-                        onOpenStatistics()
-                    } label: {
-                        HStack(spacing: 6) {
-                            Text(series.formattedTotalSummary(for: selectedUnit))
-                                .font(.title3.weight(.semibold))
-                                .foregroundStyle(.primary)
-                                .underline(color: Color(.separator))
-                            Image(systemName: "chart.bar.doc.horizontal")
-                                .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                    .buttonStyle(.plain)
+                if series.measurements.isEmpty {
+                    ContentUnavailableView(
+                        "No Measurements",
+                        systemImage: "ruler",
+                        description: Text("Measurements added to this series will appear here.")
+                    )
+                    .listRowBackground(Color.clear)
                 } else {
-                    Text(series.formattedTotalSummary(for: selectedUnit))
-                        .font(.title3.weight(.semibold))
-                        .foregroundStyle(.primary)
-                }
-            }
-            .padding(.horizontal, 16)
-
-            // Scrollable history list
-            ScrollView {
-                LazyVStack(spacing: 10) {
-                    ForEach(Array(series.measurements.enumerated()), id: \.element.id) { index, entry in
+                    ForEach(series.measurements) { entry in
                         historyRow(for: entry)
-
-                        if index < series.measurements.count - 1 {
-                            Divider()
-                        }
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 24)
             }
-            .scrollIndicators(.visible)
-            .scrollDismissesKeyboard(.interactively)
+        }
+        .listStyle(.insetGrouped)
+        .scrollIndicators(.visible)
+        .scrollDismissesKeyboard(.interactively)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    @ViewBuilder
+    private var summaryRow: some View {
+        Group {
+            if series.kind == .area {
+                Button {
+                    commitAndDismissStrikeEdit()
+                    onOpenStatistics()
+                } label: {
+                    summaryLabel
+                }
+                .buttonStyle(.plain)
+            } else {
+                summaryLabel
+            }
         }
         .frame(maxWidth: .infinity)
-        .frame(height: currentHeight)
-        .background(
-            Color(.secondarySystemGroupedBackground)
-                .clipShape(RoundedRectangle(cornerRadius: 28, style: .continuous))
-                .shadow(color: .black.opacity(0.12), radius: 12, y: -2)
-                .ignoresSafeArea(edges: .bottom)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 28, style: .continuous)
-                .strokeBorder(Color(.separator).opacity(0.45), lineWidth: 0.5)
-                .ignoresSafeArea(edges: .bottom)
-        )
-        .gesture(
-            DragGesture()
-                .onChanged { value in
-                    dragOffset = value.translation.height
-                }
-                .onEnded { value in
-                    let finalHeight = baseHeight - value.translation.height
-                    withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) {
-                        drawerPosition = nearestPosition(for: finalHeight, totalHeight: totalHeight, velocityY: value.predictedEndTranslation.height - value.translation.height)
-                        dragOffset = 0
-                    }
-                }
-        )
+        .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
+        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+    }
+
+    private var summaryLabel: some View {
+        HStack(spacing: 6) {
+            Spacer(minLength: 0)
+            Text(series.formattedTotalSummary(for: selectedUnit))
+                .font(.headline)
+                .foregroundStyle(.primary)
+            if series.kind == .area {
+                Image(systemName: "chart.bar.doc.horizontal")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .contentShape(Rectangle())
     }
 
     @ViewBuilder
@@ -241,6 +198,8 @@ struct MeasurementEntryWorkspaceView<InputFields: View>: View {
                 .monospacedDigit()
         }
         .padding(.vertical, 4)
+        .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
+        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
     }
 
     @ViewBuilder
@@ -253,52 +212,61 @@ struct MeasurementEntryWorkspaceView<InputFields: View>: View {
         let isEditingThis = editingSlot?.entryID == entryID && editingSlot?.slot == slot
         let fieldID = StrikeFieldID(entryID: entryID, slot: slot)
 
-        HStack(spacing: 6) {
+        Group {
             if isEditingThis, let session = editingSlot {
-                // Struck original number in red strikethrough + grayed out
-                Text(session.originalValue.formatted(.number.precision(.fractionLength(0...2))))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary.opacity(0.75))
-                    .strikethrough(true, color: .red)
-
-                HStack(spacing: 4) {
-                    TextField(
-                        placeholder,
-                        text: Binding(
-                            get: { editingSlot?.draftText ?? "" },
-                            set: { editingSlot?.draftText = $0 }
-                        )
-                    )
-                    .keyboardType(.decimalPad)
-                    .textFieldStyle(.plain)
-                    .font(.body.weight(.bold))
-                    .monospacedDigit()
-                    .foregroundStyle(.primary)
-                    .focused($focusedStrikeField, equals: fieldID)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .frame(minWidth: 36)
-                    .onSubmit {
-                        commitAndDismissStrikeEdit()
-                    }
-
-                    if !session.draftText.isEmpty {
-                        Text(placeholder)
-                            .font(.body.weight(.bold))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            } else {
-                if let struck = number.struckValue {
-                    Text(struck.formatted(.number.precision(.fractionLength(0...2))))
+                HStack(spacing: 6) {
+                    Text(session.originalValue.formatted(.number.precision(.fractionLength(0...2))))
                         .font(.caption.weight(.semibold))
                         .foregroundStyle(.secondary.opacity(0.75))
                         .strikethrough(true, color: .red)
-                }
 
-                Text(number.value.formatted(.number.precision(.fractionLength(0...2))))
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(.primary)
-                    .monospacedDigit()
+                    HStack(spacing: 4) {
+                        TextField(
+                            placeholder,
+                            text: Binding(
+                                get: { editingSlot?.draftText ?? "" },
+                                set: { editingSlot?.draftText = $0 }
+                            )
+                        )
+                        .keyboardType(.decimalPad)
+                        .textFieldStyle(.plain)
+                        .font(.body.weight(.bold))
+                        .monospacedDigit()
+                        .foregroundStyle(.primary)
+                        .focused($focusedStrikeField, equals: fieldID)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .frame(minWidth: 36)
+                        .onSubmit {
+                            commitAndDismissStrikeEdit()
+                        }
+
+                        if !session.draftText.isEmpty {
+                            Text(placeholder)
+                                .font(.body.weight(.bold))
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            } else {
+                Button {
+                    beginStrikeEdit(entryID: entryID, slot: slot, currentValue: number.value)
+                } label: {
+                    HStack(spacing: 6) {
+                        if let struck = number.struckValue {
+                            Text(struck.formatted(.number.precision(.fractionLength(0...2))))
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.secondary.opacity(0.75))
+                                .strikethrough(true, color: .red)
+                        }
+
+                        Text(number.value.formatted(.number.precision(.fractionLength(0...2))))
+                            .font(.body.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .monospacedDigit()
+                    }
+                }
+                .buttonStyle(.borderless)
+                .tint(.secondary)
             }
         }
         .padding(.horizontal, 14)
@@ -313,9 +281,6 @@ struct MeasurementEntryWorkspaceView<InputFields: View>: View {
                 .strokeBorder(Color(.separator).opacity(0.5), lineWidth: 0.5)
         )
         .contentShape(Rectangle())
-        .onTapGesture {
-            beginStrikeEdit(entryID: entryID, slot: slot, currentValue: number.value)
-        }
     }
 
     private func beginStrikeEdit(entryID: UUID, slot: String, currentValue: Double) {
@@ -392,40 +357,6 @@ struct MeasurementEntryWorkspaceView<InputFields: View>: View {
     private func cancelActiveStrikeEdit() {
         // Clicking off without committing a valid replacement number cancels strike-through
         editingSlot = nil
-    }
-
-    private func drawerHeight(for position: HistoryDrawerPosition, totalHeight: CGFloat) -> CGFloat {
-        switch position {
-        case .closed:
-            return 84
-        case .halfOpen:
-            return totalHeight * 0.44
-        case .open:
-            return totalHeight * 0.94
-        }
-    }
-
-    private func cycleDrawerPosition() {
-        withAnimation(.spring(response: 0.35, dampingFraction: 0.82)) {
-            switch drawerPosition {
-            case .closed: drawerPosition = .halfOpen
-            case .halfOpen: drawerPosition = .open
-            case .open: drawerPosition = .halfOpen
-            }
-        }
-    }
-
-    private func nearestPosition(for height: CGFloat, totalHeight: CGFloat, velocityY: CGFloat) -> HistoryDrawerPosition {
-        if velocityY < -180 {
-            return drawerPosition == .closed ? .halfOpen : .open
-        }
-        if velocityY > 180 {
-            return drawerPosition == .open ? .halfOpen : .closed
-        }
-        let candidates: [(HistoryDrawerPosition, CGFloat)] = HistoryDrawerPosition.allCases.map {
-            ($0, abs(drawerHeight(for: $0, totalHeight: totalHeight) - height))
-        }
-        return candidates.min(by: { $0.1 < $1.1 })?.0 ?? .halfOpen
     }
 
 }
