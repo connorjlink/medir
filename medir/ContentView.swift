@@ -6,60 +6,19 @@
 //
 
 import SwiftUI
-import Observation
-
-@Observable
-final class Project: Identifiable, Hashable {
-    let id: UUID
-    var name: String
-    var measurementSeriesCount: Int
-    var lastModified: String
-    var series: [MeasurementSeries]
-
-    init(
-        id: UUID = UUID(),
-        name: String,
-        measurementSeriesCount: Int,
-        lastModified: String,
-        series: [MeasurementSeries] = MeasurementSeries.sampleSeries
-    ) {
-        self.id = id
-        self.name = name
-        self.measurementSeriesCount = measurementSeriesCount
-        self.lastModified = lastModified
-        self.series = series
-    }
-    
-    static func == (lhs: Project, rhs: Project) -> Bool {
-        lhs.id == rhs.id
-    }
-
-    func hash(into hasher: inout Hasher) {
-        hasher.combine(id)
-    }
-
-    static var sampleProjects: [Project] {
-        [
-            Project(name: "Backyard Slope A", measurementSeriesCount: 4, lastModified: "Dec 17"),
-            Project(name: "North Lawn Sod", measurementSeriesCount: 2, lastModified: "Dec 15"),
-            Project(name: "Drainage Swale #1", measurementSeriesCount: 7, lastModified: "Dec 12"),
-            Project(name: "Front Yard Grade", measurementSeriesCount: 3, lastModified: "Dec 08"),
-            Project(name: "Side Patio Terrace", measurementSeriesCount: 5, lastModified: "Dec 02"),
-            Project(name: "Back Yard", measurementSeriesCount: 4, lastModified: "Dec 01"),
-            Project(name: "Being test", measurementSeriesCount: 4, lastModified: "Dec 00")
-        ]
-    }
-}
+import SwiftData
 
 struct ContentView: View {
-    @State private var projects: [Project] = Project.sampleProjects
+    @Environment(\.modelContext) private var modelContext
+    @Environment(PersistenceStatus.self) private var persistenceStatus
+    @Query(sort: \Project.lastModified, order: .reverse) private var projects: [Project]
     @State private var selectedProject: Project?
     @State private var isSettingsPresented = false
 
     var body: some View {
         NavigationStack {
             ManagedEntityListView(
-                items: $projects,
+                items: projects,
                 navigationTitle: "Medir",
                 entitySingularName: "Project",
                 entityPluralName: "Projects",
@@ -68,13 +27,7 @@ struct ContentView: View {
                 emptyDescription: "Tap + to create a new project.",
                 searchableText: \.name,
                 onCreate: { completeCreate in
-                    let newProject = Project(
-                        name: "",
-                        measurementSeriesCount: 0,
-                        lastModified: formattedToday(),
-                        series: []
-                    )
-                    completeCreate(newProject)
+                    completeCreate(Project(name: ""))
                 },
                 finalizeItem: { project, allProjects in
                     finalizeTitle(
@@ -83,6 +36,7 @@ struct ContentView: View {
                         existingNames: Set(allProjects.map(\.name)),
                         defaultPrefix: "New Project"
                     ) { project.name = $0 }
+                    project.markModified()
                 },
                 onExport: { _ in
                     // TODO: Stub - export/share project
@@ -113,6 +67,26 @@ struct ContentView: View {
                 MeasurementSeriesView(project: project)
             }
         }
+        .alert(
+            "Couldn't Save Changes",
+            isPresented: Binding(
+                get: { persistenceStatus.saveError != nil },
+                set: { isPresented in
+                    if !isPresented {
+                        persistenceStatus.dismissSaveError()
+                    }
+                }
+            )
+        ) {
+            Button("Retry") {
+                persistenceStatus.retrySave(modelContext)
+            }
+            Button("Dismiss", role: .cancel) {
+                persistenceStatus.dismissSaveError()
+            }
+        } message: {
+            Text(persistenceStatus.saveError ?? "Your changes are still pending.")
+        }
     }
 }
 
@@ -123,9 +97,13 @@ struct MeasurementSeriesView: View {
     @State private var isKindDialogPresented: Bool = false
     @State private var pendingCreationCompletion: ((MeasurementSeries) -> Void)?
 
+    private var sortedSeries: [MeasurementSeries] {
+        (project.series ?? []).sorted { $0.lastModified > $1.lastModified }
+    }
+
     var body: some View {
         ManagedEntityListView(
-            items: $project.series,
+            items: sortedSeries,
             navigationTitle: project.name,
             entitySingularName: "Measurement Series",
             entityPluralName: "Measurement Series",
@@ -144,10 +122,13 @@ struct MeasurementSeriesView: View {
                     existingNames: Set(allSeries.map(\.name)),
                     defaultPrefix: "New Series"
                 ) { series.name = $0 }
-                project.measurementSeriesCount = project.series.count
+                series.markModified()
             },
             onExport: { _ in
                 // TODO: Stub — export/share measurement series
+            },
+            onDelete: { _ in
+                project.markModified()
             },
             onSelect: { series in
                 selectedSeries = series
@@ -193,9 +174,9 @@ struct MeasurementSeriesView: View {
         let newSeries = MeasurementSeries(
             name: "",
             kind: kind,
-            measurements: [],
-            lastModified: formattedToday()
+            project: project
         )
+        project.markModified()
         completeCreate(newSeries)
     }
 }
@@ -203,6 +184,8 @@ struct MeasurementSeriesView: View {
 
 private struct ProjectCardRow: View {
     @Bindable var project: Project
+    @Environment(\.modelContext) private var modelContext
+    @Environment(PersistenceStatus.self) private var persistenceStatus
     var focusedProjectID: FocusState<UUID?>.Binding
     let onCommitName: () -> Void
     // remember 260
@@ -215,12 +198,15 @@ private struct ProjectCardRow: View {
                     .submitLabel(.done)
                     .focused(focusedProjectID, equals: project.id)
                     .onSubmit(onCommitName)
+                    .onChange(of: project.name) { _, _ in
+                        persistenceStatus.save(modelContext)
+                    }
 
                 Text("\(project.measurementSeriesCount) Measurement Series")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
 
-                Text("Last Modified: \(project.lastModified)")
+                Text("Last Modified: \(project.formattedLastModified)")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -237,6 +223,8 @@ private struct ProjectCardRow: View {
 
 private struct MeasurementSeriesRow: View {
     @Bindable var series: MeasurementSeries
+    @Environment(\.modelContext) private var modelContext
+    @Environment(PersistenceStatus.self) private var persistenceStatus
     var focusedSeriesID: FocusState<UUID?>.Binding
     let onCommitName: () -> Void
 
@@ -249,12 +237,15 @@ private struct MeasurementSeriesRow: View {
                     .submitLabel(.done)
                     .focused(focusedSeriesID, equals: series.id)
                     .onSubmit(onCommitName)
+                    .onChange(of: series.name) { _, _ in
+                        persistenceStatus.save(modelContext)
+                    }
 
                 Text("\(series.kind.title) • \(series.measurements.count) Measurements")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
 
-                Text("Last Modified: \(series.lastModified)")
+                Text("Last Modified: \(series.formattedLastModified)")
                     .font(.footnote)
                     .foregroundStyle(.secondary)
             }
@@ -288,16 +279,16 @@ private func finalizeTitle<T: Identifiable>(
     }
 }
 
-private func formattedToday() -> String {
-    Date.now.formatted(.dateTime.month(.abbreviated).day(.twoDigits))
-}
-
 #Preview("Projects") {
     ContentView()
+        .environment(PersistenceStatus())
+        .modelContainer(for: [Project.self, MeasurementSeries.self, MeasurementEntry.self], inMemory: true)
 }
 
 #Preview("Measurement Series") {
     NavigationStack {
-        MeasurementSeriesView(project: Project.sampleProjects[0])
+        MeasurementSeriesView(project: Project(name: "Backyard"))
     }
+    .environment(PersistenceStatus())
+    .modelContainer(for: [Project.self, MeasurementSeries.self, MeasurementEntry.self], inMemory: true)
 }

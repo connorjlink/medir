@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import SwiftData
 
 enum HistoryDrawerPosition: CaseIterable {
     case closed
@@ -15,6 +16,8 @@ enum HistoryDrawerPosition: CaseIterable {
 
 struct MeasurementEntryWorkspaceView<InputFields: View>: View {
     @Bindable var series: MeasurementSeries
+    @Environment(\.modelContext) private var modelContext
+    @Environment(PersistenceStatus.self) private var persistenceStatus
     @AppStorage("measurementUnit") private var measurementUnit = MeasurementUnit.feet.rawValue
     let onCancelInputs: () -> Void
     let onContinueInput: () -> Bool
@@ -104,9 +107,7 @@ struct MeasurementEntryWorkspaceView<InputFields: View>: View {
 
             Button {
                 commitAndDismissStrikeEdit()
-                if onContinueInput() {
-                    series.lastModified = formattedToday()
-                }
+                _ = onContinueInput()
             } label: {
                 Text("Submit")
                     .font(.headline)
@@ -164,7 +165,7 @@ struct MeasurementEntryWorkspaceView<InputFields: View>: View {
             ScrollView {
                 LazyVStack(spacing: 10) {
                     ForEach(Array(series.measurements.enumerated()), id: \.element.id) { index, entry in
-                        historyRow(for: entry, at: index)
+                        historyRow(for: entry)
 
                         if index < series.measurements.count - 1 {
                             Divider()
@@ -206,35 +207,35 @@ struct MeasurementEntryWorkspaceView<InputFields: View>: View {
     }
 
     @ViewBuilder
-    private func historyRow(for entry: MeasurementEntry, at index: Int) -> some View {
+    private func historyRow(for entry: MeasurementEntry) -> some View {
         HStack(spacing: 10) {
-            switch entry {
-            case .distance(_, let number):
+            switch series.kind {
+            case .distance:
                 strikeableNumberBox(
-                    entryIndex: index,
+                    entryID: entry.id,
                     slot: "d",
-                    number: number,
+                    number: entry.firstNumber,
                     placeholder: selectedUnit.label
                 )
-            case .area(_, let first, let second):
+            case .area:
                 strikeableNumberBox(
-                    entryIndex: index,
+                    entryID: entry.id,
                     slot: "a",
-                    number: first,
+                    number: entry.firstNumber,
                     placeholder: selectedUnit.label
                 )
                 Text("✕")
                 strikeableNumberBox(
-                    entryIndex: index,
+                    entryID: entry.id,
                     slot: "b",
-                    number: second,
+                    number: entry.secondNumber,
                     placeholder: selectedUnit.label
                 )
             }
 
             Spacer(minLength: 4)
 
-            Text(entry.formattedComputedValue(for: selectedUnit))
+            Text(entry.formattedComputedValue(for: selectedUnit, kind: series.kind))
                 .font(.body.weight(.semibold))
                 .foregroundStyle(.primary)
                 .monospacedDigit()
@@ -244,12 +245,11 @@ struct MeasurementEntryWorkspaceView<InputFields: View>: View {
 
     @ViewBuilder
     private func strikeableNumberBox(
-        entryIndex: Int,
+        entryID: UUID,
         slot: String,
         number: EditableNumber,
         placeholder: String
     ) -> some View {
-        let entryID = series.measurements[entryIndex].id
         let isEditingThis = editingSlot?.entryID == entryID && editingSlot?.slot == slot
         let fieldID = StrikeFieldID(entryID: entryID, slot: slot)
 
@@ -366,32 +366,26 @@ struct MeasurementEntryWorkspaceView<InputFields: View>: View {
             return
         }
 
-        guard let entryIndex = series.measurements.firstIndex(where: { $0.id == session.entryID }) else {
+        guard let entry = series.measurements.first(where: { $0.id == session.entryID }) else {
             editingSlot = nil
             return
         }
 
-        switch series.measurements[entryIndex] {
-        case .distance(let id, var d) where session.slot == "d":
-            d.struckValue = session.originalValue
-            d.value = newValue
-            series.measurements[entryIndex] = .distance(id: id, distance: d)
-
-        case .area(let id, var a, let b) where session.slot == "a":
-            a.struckValue = session.originalValue
-            a.value = newValue
-            series.measurements[entryIndex] = .area(id: id, first: a, second: b)
-
-        case .area(let id, let a, var b) where session.slot == "b":
-            b.struckValue = session.originalValue
-            b.value = newValue
-            series.measurements[entryIndex] = .area(id: id, first: a, second: b)
+        switch (series.kind, session.slot) {
+        case (.distance, "d"), (.area, "a"):
+            entry.firstStruckValue = session.originalValue
+            entry.firstValue = newValue
+        case (.area, "b"):
+            entry.secondStruckValue = session.originalValue
+            entry.secondValue = newValue
 
         default:
-            break
+            cancelActiveStrikeEdit()
+            return
         }
 
-        series.lastModified = formattedToday()
+        series.markModified()
+        persistenceStatus.save(modelContext)
         editingSlot = nil
     }
 
@@ -434,7 +428,4 @@ struct MeasurementEntryWorkspaceView<InputFields: View>: View {
         return candidates.min(by: { $0.1 < $1.1 })?.0 ?? .halfOpen
     }
 
-    private func formattedToday() -> String {
-        Date.now.formatted(.dateTime.month(.abbreviated).day(.twoDigits))
-    }
 }

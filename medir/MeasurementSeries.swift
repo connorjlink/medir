@@ -6,7 +6,7 @@
 //
 
 import Foundation
-import Observation
+import SwiftData
 
 enum MeasurementKind: String, CaseIterable, Identifiable {
     case distance
@@ -22,66 +22,91 @@ enum MeasurementKind: String, CaseIterable, Identifiable {
     }
 }
 
-enum MeasurementReading: Identifiable {
-    case distance(id: UUID = UUID(), meters: Double, label: String = "")
-    case area(id: UUID = UUID(), squareMeters: Double, label: String = "")
+@Model
+final class Project: Identifiable, Hashable {
+    var id: UUID = UUID()
+    var name: String = ""
+    var lastModified: Date = Date()
+    @Relationship(deleteRule: .cascade, inverse: \MeasurementSeries.project)
+    var series: [MeasurementSeries]? = []
 
-    var id: UUID {
-        switch self {
-        case .distance(let id, _, _), .area(let id, _, _):
-            return id
-        }
+    var measurementSeriesCount: Int {
+        series?.count ?? 0
     }
 
-    var kind: MeasurementKind {
-        switch self {
-        case .distance: .distance
-        case .area: .area
-        }
+    var formattedLastModified: String {
+        lastModified.formatted(.dateTime.month(.abbreviated).day(.twoDigits))
     }
-
-    var formattedValue: String {
-        switch self {
-        case .distance(_, let meters, _):
-            return meters.formatted(.number.precision(.fractionLength(2))) + " m"
-        case .area(_, let sqMeters, _):
-            return sqMeters.formatted(.number.precision(.fractionLength(2))) + " m²"
-        }
-    }
-}
-
-@Observable
-final class MeasurementSeries: Identifiable, Hashable {
-    let id: UUID
-    var name: String
-    let kind: MeasurementKind
-    var measurements: [MeasurementEntry]
-    var lastModified: String
 
     init(
         id: UUID = UUID(),
         name: String,
-        kind: MeasurementKind,
-        measurements: [MeasurementEntry] = [],
-        lastModified: String
+        lastModified: Date = .now,
+        series: [MeasurementSeries] = []
     ) {
         self.id = id
         self.name = name
-        self.kind = kind
-        self.measurements = measurements.filter { $0.kind == kind }
         self.lastModified = lastModified
+        self.series = series
     }
 
-    static func == (lhs: MeasurementSeries, rhs: MeasurementSeries) -> Bool {
+    func markModified() {
+        lastModified = .now
+    }
+
+    static func == (lhs: Project, rhs: Project) -> Bool {
         lhs.id == rhs.id
     }
 
     func hash(into hasher: inout Hasher) {
         hasher.combine(id)
     }
+}
+
+@Model
+final class MeasurementSeries: Identifiable, Hashable {
+    var id: UUID = UUID()
+    var name: String = ""
+    var kindRawValue: String = MeasurementKind.distance.rawValue
+    var lastModified: Date = Date()
+    var project: Project?
+    @Relationship(deleteRule: .cascade, inverse: \MeasurementEntry.series)
+    var entries: [MeasurementEntry]? = []
+
+    var kind: MeasurementKind {
+        guard let kind = MeasurementKind(rawValue: kindRawValue) else {
+            preconditionFailure("Unsupported measurement kind: \(kindRawValue)")
+        }
+        return kind
+    }
+
+    var measurements: [MeasurementEntry] {
+        get { entries ?? [] }
+        set { entries = newValue }
+    }
+
+    var formattedLastModified: String {
+        lastModified.formatted(.dateTime.month(.abbreviated).day(.twoDigits))
+    }
+
+    init(
+        id: UUID = UUID(),
+        name: String,
+        kind: MeasurementKind,
+        measurements: [MeasurementEntry] = [],
+        lastModified: Date = .now,
+        project: Project? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.kindRawValue = kind.rawValue
+        self.lastModified = lastModified
+        self.project = project
+        self.entries = measurements
+    }
 
     var totalValue: Double {
-        measurements.reduce(0) { $0 + $1.computedValue }
+        measurements.reduce(0) { $0 + $1.computedValue(for: kind) }
     }
 
     func formattedTotalSummary(for unit: MeasurementUnit) -> String {
@@ -94,80 +119,119 @@ final class MeasurementSeries: Identifiable, Hashable {
         }
     }
 
-    static var sampleSeries: [MeasurementSeries] {
-        [
-            MeasurementSeries(
-                name: "North Boundary Line",
-                kind: .distance,
-                measurements: [
-                    .distance(distance: EditableNumber(value: 14.25)),
-                    .distance(distance: EditableNumber(value: 18.60))
-                ],
-                lastModified: "Dec 17"
-            ),
-            MeasurementSeries(
-                name: "Lower Grading Zone",
-                kind: .area,
-                measurements: [
-                    .area(first: EditableNumber(value: 12), second: EditableNumber(value: 9.5)),
-                    .area(first: EditableNumber(value: 8), second: EditableNumber(value: 10))
-                ],
-                lastModified: "Dec 15"
-            )
-        ]
+    func addMeasurement(_ measurement: MeasurementEntry) {
+        measurement.series = self
+        measurements.insert(measurement, at: 0)
+        markModified()
+    }
+
+    func markModified() {
+        lastModified = .now
+        project?.markModified()
+    }
+
+    static func == (lhs: MeasurementSeries, rhs: MeasurementSeries) -> Bool {
+        lhs.id == rhs.id
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
     }
 }
 
-struct EditableNumber: Identifiable, Equatable {
-    let id: UUID
+struct EditableNumber: Equatable {
     var value: Double
     var struckValue: Double?
+}
 
-    init(id: UUID = UUID(), value: Double, struckValue: Double? = nil) {
+@Model
+final class MeasurementEntry: Identifiable, Hashable {
+    var id: UUID = UUID()
+    var firstValue: Double = 0
+    var secondValue: Double = 0
+    var firstStruckValue: Double?
+    var secondStruckValue: Double?
+    var series: MeasurementSeries?
+
+    var firstNumber: EditableNumber {
+        get { EditableNumber(value: firstValue, struckValue: firstStruckValue) }
+        set {
+            firstValue = newValue.value
+            firstStruckValue = newValue.struckValue
+        }
+    }
+
+    var secondNumber: EditableNumber {
+        get { EditableNumber(value: secondValue, struckValue: secondStruckValue) }
+        set {
+            secondValue = newValue.value
+            secondStruckValue = newValue.struckValue
+        }
+    }
+
+    init(
+        id: UUID = UUID(),
+        firstValue: Double,
+        secondValue: Double = 0,
+        firstStruckValue: Double? = nil,
+        secondStruckValue: Double? = nil,
+        series: MeasurementSeries? = nil
+    ) {
         self.id = id
-        self.value = value
-        self.struckValue = struckValue
+        self.firstValue = firstValue
+        self.secondValue = secondValue
+        self.firstStruckValue = firstStruckValue
+        self.secondStruckValue = secondStruckValue
+        self.series = series
     }
 
-    var isStruck: Bool {
-        struckValue != nil
-    }
-}
-
-enum MeasurementEntry: Identifiable, Equatable {
-    case distance(id: UUID = UUID(), distance: EditableNumber)
-    case area(id: UUID = UUID(), first: EditableNumber, second: EditableNumber)
-
-    var id: UUID {
-        switch self {
-        case .distance(let id, _), .area(let id, _, _):
-            return id
-        }
+    static func distance(id: UUID = UUID(), distance: EditableNumber) -> MeasurementEntry {
+        MeasurementEntry(
+            id: id,
+            firstValue: distance.value,
+            firstStruckValue: distance.struckValue
+        )
     }
 
-    var kind: MeasurementKind {
-        switch self {
-        case .distance: .distance
-        case .area: .area
-        }
+    static func area(
+        id: UUID = UUID(),
+        first: EditableNumber,
+        second: EditableNumber
+    ) -> MeasurementEntry {
+        MeasurementEntry(
+            id: id,
+            firstValue: first.value,
+            secondValue: second.value,
+            firstStruckValue: first.struckValue,
+            secondStruckValue: second.struckValue
+        )
     }
 
-    var computedValue: Double {
-        switch self {
-        case .distance(_, let d):
-            return d.value
-        case .area(_, let a, let b):
-            return a.value * b.value
-        }
-    }
-
-    func formattedComputedValue(for unit: MeasurementUnit) -> String {
-        switch self {
+    func computedValue(for kind: MeasurementKind) -> Double {
+        switch kind {
         case .distance:
-            return "\(computedValue.formatted(.number.precision(.fractionLength(0...2)))) \(unit.label)"
+            firstValue
         case .area:
-            return "\(computedValue.formatted(.number.precision(.fractionLength(0...2)))) \(unit.areaLabel)"
+            firstValue * secondValue
         }
     }
-}
 
+    func formattedComputedValue(for unit: MeasurementUnit, kind: MeasurementKind) -> String {
+        let value = computedValue(for: kind)
+        let formatted = value.formatted(.number.precision(.fractionLength(0...2)))
+        switch kind {
+        case .distance:
+            return "\(formatted) \(unit.label)"
+        case .area:
+            return "\(formatted) \(unit.areaLabel)"
+        }
+    }
+
+    static func == (lhs: MeasurementEntry, rhs: MeasurementEntry) -> Bool {
+        lhs.id == rhs.id
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(id)
+    }
+}

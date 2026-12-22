@@ -6,11 +6,14 @@
 //
 
 import SwiftUI
+import SwiftData
 
-struct ManagedEntityListView<Item: Identifiable & AnyObject, RowContent: View, TrailingToolbar: View>: View {
+struct ManagedEntityListView<Item: PersistentModel, RowContent: View, TrailingToolbar: View>: View {
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @Environment(\.modelContext) private var modelContext
+    @Environment(PersistenceStatus.self) private var persistenceStatus
 
-    @Binding var items: [Item]
+    let items: [Item]
     let navigationTitle: String
     let entitySingularName: String
     let entityPluralName: String
@@ -22,6 +25,7 @@ struct ManagedEntityListView<Item: Identifiable & AnyObject, RowContent: View, T
     let onCreate: (@escaping (Item) -> Void) -> Void
     let finalizeItem: (Item, [Item]) -> Void
     let onExport: (Item) -> Void
+    let onDelete: (Item) -> Void
     let onSelect: (Item) -> Void
     let rowContent: (Item, FocusState<Item.ID?>.Binding, @escaping () -> Void) -> RowContent
     let trailingToolbar: () -> TrailingToolbar
@@ -34,7 +38,7 @@ struct ManagedEntityListView<Item: Identifiable & AnyObject, RowContent: View, T
     @FocusState private var isSearchFocused: Bool
 
     init(
-        items: Binding<[Item]>,
+        items: [Item],
         navigationTitle: String,
         entitySingularName: String,
         entityPluralName: String,
@@ -45,11 +49,12 @@ struct ManagedEntityListView<Item: Identifiable & AnyObject, RowContent: View, T
         onCreate: @escaping (@escaping (Item) -> Void) -> Void,
         finalizeItem: @escaping (Item, [Item]) -> Void,
         onExport: @escaping (Item) -> Void = { _ in },
+        onDelete: @escaping (Item) -> Void = { _ in },
         onSelect: @escaping (Item) -> Void = { _ in },
         @ViewBuilder rowContent: @escaping (Item, FocusState<Item.ID?>.Binding, @escaping () -> Void) -> RowContent,
         @ViewBuilder trailingToolbar: @escaping () -> TrailingToolbar = { EmptyView() }
     ) {
-        self._items = items
+        self.items = items
         self.navigationTitle = navigationTitle
         self.entitySingularName = entitySingularName
         self.entityPluralName = entityPluralName
@@ -60,6 +65,7 @@ struct ManagedEntityListView<Item: Identifiable & AnyObject, RowContent: View, T
         self.onCreate = onCreate
         self.finalizeItem = finalizeItem
         self.onExport = onExport
+        self.onDelete = onDelete
         self.onSelect = onSelect
         self.rowContent = rowContent
         self.trailingToolbar = trailingToolbar
@@ -131,14 +137,14 @@ struct ManagedEntityListView<Item: Identifiable & AnyObject, RowContent: View, T
     private func handleFocusChange(from oldID: Item.ID?, to newID: Item.ID?) {
         guard let oldID, oldID != newID else { return }
         guard let oldItem = items.first(where: { $0.id == oldID }) else { return }
-        finalizeItem(oldItem, items)
+        finalizeAndSave(oldItem)
     }
 
     private func dismissActiveKeyboardAndAcceptEdit() {
         if let activeID = focusedItemID {
             lastEditDismissDate = .now
             if let activeItem = items.first(where: { $0.id == activeID }) {
-                finalizeItem(activeItem, items)
+                finalizeAndSave(activeItem)
             }
             focusedItemID = nil
         }
@@ -155,7 +161,7 @@ struct ManagedEntityListView<Item: Identifiable & AnyObject, RowContent: View, T
                 } else {
                     ForEach(filteredItems) { item in
                         rowContent(item, $focusedItemID) {
-                            finalizeItem(item, items)
+                            finalizeAndSave(item)
                             focusedItemID = nil
                         }
                         .contentShape(Rectangle())
@@ -271,8 +277,9 @@ struct ManagedEntityListView<Item: Identifiable & AnyObject, RowContent: View, T
 
         let newItemID = newItem.id
         withAnimation {
-            items.insert(newItem, at: 0)
+            modelContext.insert(newItem)
         }
+        persistenceStatus.save(modelContext)
 
         Task { @MainActor in
             focusedItemID = newItemID
@@ -280,10 +287,17 @@ struct ManagedEntityListView<Item: Identifiable & AnyObject, RowContent: View, T
     }
 
     private func deleteItem(_ item: Item) {
+        onDelete(item)
         withAnimation {
-            items.removeAll { $0.id == item.id }
+            modelContext.delete(item)
         }
+        persistenceStatus.save(modelContext)
         itemPendingDeletion = nil
+    }
+
+    private func finalizeAndSave(_ item: Item) {
+        finalizeItem(item, items)
+        persistenceStatus.save(modelContext)
     }
 }
 func resignFirstResponder() {

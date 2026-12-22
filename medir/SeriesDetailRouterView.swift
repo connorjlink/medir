@@ -7,6 +7,7 @@
 
 import MessageUI
 import SwiftUI
+import SwiftData
 
 struct SeriesDetailRouterView: View {
     let projectName: String
@@ -24,6 +25,8 @@ struct SeriesDetailRouterView: View {
 
 struct DistanceSeriesDetailView: View {
     @Bindable var series: MeasurementSeries
+    @Environment(\.modelContext) private var modelContext
+    @Environment(PersistenceStatus.self) private var persistenceStatus
     @State private var distanceText: String = ""
     @AppStorage("measurementUnit") private var measurementUnit = MeasurementUnit.feet.rawValue
 
@@ -42,10 +45,10 @@ struct DistanceSeriesDetailView: View {
                 guard let value = Double(trimmed), value.isFinite, value > 0 else {
                     return false
                 }
-                series.measurements.insert(
-                    .distance(distance: EditableNumber(value: value)),
-                    at: 0
-                )
+                let measurement = MeasurementEntry.distance(distance: EditableNumber(value: value))
+                modelContext.insert(measurement)
+                series.addMeasurement(measurement)
+                persistenceStatus.save(modelContext)
                 distanceText = ""
                 return true
             },
@@ -83,6 +86,8 @@ struct DistanceSeriesDetailView: View {
 struct AreaSeriesDetailView: View {
     let projectName: String
     @Bindable var series: MeasurementSeries
+    @Environment(\.modelContext) private var modelContext
+    @Environment(PersistenceStatus.self) private var persistenceStatus
     @State private var firstText: String = ""
     @State private var secondText: String = ""
     @State private var isStatisticsPresented: Bool = false
@@ -126,13 +131,13 @@ struct AreaSeriesDetailView: View {
                       v1.isFinite, v2.isFinite, v1 > 0, v2 > 0 else {
                     return false
                 }
-                series.measurements.insert(
-                    .area(
-                        first: EditableNumber(value: v1),
-                        second: EditableNumber(value: v2)
-                    ),
-                    at: 0
+                let measurement = MeasurementEntry.area(
+                    first: EditableNumber(value: v1),
+                    second: EditableNumber(value: v2)
                 )
+                modelContext.insert(measurement)
+                series.addMeasurement(measurement)
+                persistenceStatus.save(modelContext)
                 firstText = ""
                 secondText = ""
                 return true
