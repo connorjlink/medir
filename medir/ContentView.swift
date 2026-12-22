@@ -7,6 +7,7 @@
 
 import SwiftUI
 import SwiftData
+import UniformTypeIdentifiers
 
 struct ContentView: View {
     @Environment(\.modelContext) private var modelContext
@@ -14,6 +15,8 @@ struct ContentView: View {
     @Query(sort: \Project.lastModified, order: .reverse) private var projects: [Project]
     @State private var selectedProject: Project?
     @State private var isSettingsPresented = false
+    @State private var isArchiveImporterPresented = false
+    @State private var importNotice: ImportNotice?
 
     var body: some View {
         NavigationStack {
@@ -38,9 +41,7 @@ struct ContentView: View {
                     ) { project.name = $0 }
                     project.markModified()
                 },
-                onExport: { _ in
-                    // TODO: Stub - export/share project
-                },
+                shareItem: { MedirArchiveFile(project: $0) },
                 onSelect: { project in
                     selectedProject = project
                 },
@@ -52,12 +53,21 @@ struct ContentView: View {
                     )
                 },
                 trailingToolbar: {
-                    Button {
-                        isSettingsPresented = true
-                    } label: {
-                        Image(systemName: "gearshape")
+                    HStack {
+                        Button {
+                            isArchiveImporterPresented = true
+                        } label: {
+                            Image(systemName: "square.and.arrow.down")
+                        }
+                        .accessibilityLabel("Import Share File")
+
+                        Button {
+                            isSettingsPresented = true
+                        } label: {
+                            Image(systemName: "gearshape")
+                        }
+                        .accessibilityLabel("Settings")
                     }
-                    .accessibilityLabel("Settings")
                 }
             )
             .navigationDestination(isPresented: $isSettingsPresented) {
@@ -65,6 +75,36 @@ struct ContentView: View {
             }
             .navigationDestination(item: $selectedProject) { project in
                 MeasurementSeriesView(project: project)
+            }
+            .fileImporter(
+                isPresented: $isArchiveImporterPresented,
+                allowedContentTypes: [.medirArchive],
+                allowsMultipleSelection: false
+            ) { result in
+                switch result {
+                case .success(let urls):
+                    guard let url = urls.first else {
+                        importNotice = ImportNotice(
+                            title: "Couldn't Import Share File",
+                            message: "No file was selected."
+                        )
+                        return
+                    }
+                    importArchive(from: url)
+                case .failure(let error):
+                    importNotice = ImportNotice(
+                        title: "Couldn't Import Share File",
+                        message: error.localizedDescription
+                    )
+                }
+            }
+            .onOpenURL(perform: importArchive)
+            .alert(item: $importNotice) { notice in
+                Alert(
+                    title: Text(notice.title),
+                    message: Text(notice.message),
+                    dismissButton: .default(Text("OK"))
+                )
             }
         }
         .alert(
@@ -88,6 +128,69 @@ struct ContentView: View {
             Text(persistenceStatus.saveError ?? "Your changes are still pending.")
         }
     }
+
+    private func importArchive(from url: URL) {
+        let hasScopedAccess = url.startAccessingSecurityScopedResource()
+        defer {
+            if hasScopedAccess {
+                url.stopAccessingSecurityScopedResource()
+            }
+        }
+
+        do {
+            let project = try MedirArchiveCodec.importProject(from: Data(contentsOf: url))
+            let existingProjects = try modelContext.fetch(FetchDescriptor<Project>())
+            ensureUniqueIdentifiers(in: project, against: existingProjects)
+            let importedName = project.name
+            modelContext.insert(project)
+            persistenceStatus.save(modelContext)
+
+            if persistenceStatus.saveError == nil {
+                importNotice = ImportNotice(
+                    title: "Share File Imported",
+                    message: "\"\(importedName)\" is ready in your projects."
+                )
+            }
+        } catch {
+            importNotice = ImportNotice(
+                title: "Couldn't Import Share File",
+                message: error.localizedDescription
+            )
+        }
+    }
+
+    private func ensureUniqueIdentifiers(in importedProject: Project, against existingProjects: [Project]) {
+        var identifiers = Set(existingProjects.flatMap { project in
+            [project.id] + (project.series ?? []).flatMap { series in
+                [series.id] + series.measurements.map(\.id)
+            }
+        })
+
+        func uniqueIdentifier(for id: UUID) -> UUID {
+            if identifiers.insert(id).inserted {
+                return id
+            }
+            var replacement = UUID()
+            while !identifiers.insert(replacement).inserted {
+                replacement = UUID()
+            }
+            return replacement
+        }
+
+        importedProject.id = uniqueIdentifier(for: importedProject.id)
+        for series in importedProject.series ?? [] {
+            series.id = uniqueIdentifier(for: series.id)
+            for measurement in series.measurements {
+                measurement.id = uniqueIdentifier(for: measurement.id)
+            }
+        }
+    }
+}
+
+private struct ImportNotice: Identifiable {
+    let id = UUID()
+    let title: String
+    let message: String
 }
 
 struct MeasurementSeriesView: View {
@@ -123,9 +226,6 @@ struct MeasurementSeriesView: View {
                     defaultPrefix: "New Series"
                 ) { series.name = $0 }
                 series.markModified()
-            },
-            onExport: { _ in
-                // TODO: Stub — export/share measurement series
             },
             onDelete: { _ in
                 project.markModified()

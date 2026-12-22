@@ -24,7 +24,7 @@ struct ManagedEntityListView<Item: PersistentModel, RowContent: View, TrailingTo
     let searchableText: (Item) -> String
     let onCreate: (@escaping (Item) -> Void) -> Void
     let finalizeItem: (Item, [Item]) -> Void
-    let onExport: (Item) -> Void
+    let shareItem: ((Item) -> MedirArchiveFile)?
     let onDelete: (Item) -> Void
     let onSelect: (Item) -> Void
     let rowContent: (Item, FocusState<Item.ID?>.Binding, @escaping () -> Void) -> RowContent
@@ -48,7 +48,7 @@ struct ManagedEntityListView<Item: PersistentModel, RowContent: View, TrailingTo
         searchableText: @escaping (Item) -> String,
         onCreate: @escaping (@escaping (Item) -> Void) -> Void,
         finalizeItem: @escaping (Item, [Item]) -> Void,
-        onExport: @escaping (Item) -> Void = { _ in },
+        shareItem: ((Item) -> MedirArchiveFile)? = nil,
         onDelete: @escaping (Item) -> Void = { _ in },
         onSelect: @escaping (Item) -> Void = { _ in },
         @ViewBuilder rowContent: @escaping (Item, FocusState<Item.ID?>.Binding, @escaping () -> Void) -> RowContent,
@@ -64,7 +64,7 @@ struct ManagedEntityListView<Item: PersistentModel, RowContent: View, TrailingTo
         self.searchableText = searchableText
         self.onCreate = onCreate
         self.finalizeItem = finalizeItem
-        self.onExport = onExport
+        self.shareItem = shareItem
         self.onDelete = onDelete
         self.onSelect = onSelect
         self.rowContent = rowContent
@@ -183,12 +183,12 @@ struct ManagedEntityListView<Item: PersistentModel, RowContent: View, TrailingTo
                             }
                             .tint(.red)
 
-                            Button {
-                                onExport(item)
-                            } label: {
-                                Label("Export", systemImage: "square.and.arrow.up")
+                            if let shareItem {
+                                ShareLink(item: shareItem(item), preview: SharePreview(searchableText(item))) {
+                                    Label("Export", systemImage: "square.and.arrow.up")
+                                }
+                                .tint(.accentColor)
                             }
-                            .tint(.accentColor)
                         }
                     }
                 }

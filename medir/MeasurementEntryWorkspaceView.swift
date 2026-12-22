@@ -105,16 +105,10 @@ struct MeasurementEntryWorkspaceView<InputFields: View>: View {
     private var historyList: some View {
         List {
             Section {
-                summaryRow
-
                 if series.measurements.isEmpty {
-                    ContentUnavailableView(
-                        "No Measurements",
-                        systemImage: "ruler",
-                        description: Text("Measurements added to this series will appear here.")
-                    )
-                    .listRowBackground(Color.clear)
+                    emptyHistoryCard
                 } else {
+                    summaryRow
                     ForEach(series.measurements) { entry in
                         historyRow(for: entry)
                     }
@@ -127,24 +121,45 @@ struct MeasurementEntryWorkspaceView<InputFields: View>: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    @ViewBuilder
-    private var summaryRow: some View {
-        Group {
-            if series.kind == .area {
-                Button {
-                    commitAndDismissStrikeEdit()
-                    onOpenStatistics()
-                } label: {
-                    summaryLabel
-                }
-                .buttonStyle(.plain)
-            } else {
-                summaryLabel
-            }
+    private var emptyHistoryCard: some View {
+        VStack(spacing: 0) {
+            summaryAction
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
+
+            Divider()
+                .padding(.leading, 16)
+
+            ContentUnavailableView(
+                "No Measurements",
+                systemImage: "ruler",
+                description: Text("Measurements added to this series will appear here.")
+            )
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 12)
         }
-        .frame(maxWidth: .infinity)
-        .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
-        .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+        .background(Color(.secondarySystemGroupedBackground))
+        .clipShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 0, trailing: 16))
+        .listRowBackground(Color.clear)
+        .listRowSeparator(.hidden)
+    }
+
+    private var summaryRow: some View {
+        summaryAction
+            .frame(maxWidth: .infinity)
+            .listRowInsets(EdgeInsets(top: 12, leading: 16, bottom: 12, trailing: 16))
+            .alignmentGuide(.listRowSeparatorLeading) { _ in 0 }
+    }
+
+    private var summaryAction: some View {
+        Button {
+            commitAndDismissStrikeEdit()
+            onOpenStatistics()
+        } label: {
+            summaryLabel
+        }
+        .buttonStyle(.plain)
     }
 
     private var summaryLabel: some View {
@@ -153,11 +168,9 @@ struct MeasurementEntryWorkspaceView<InputFields: View>: View {
             Text(series.formattedTotalSummary(for: selectedUnit))
                 .font(.headline)
                 .foregroundStyle(.primary)
-            if series.kind == .area {
-                Image(systemName: "chart.bar.doc.horizontal")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(.secondary)
-            }
+            Image(systemName: "chart.bar.doc.horizontal")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(.secondary)
             Spacer(minLength: 0)
         }
         .contentShape(Rectangle())

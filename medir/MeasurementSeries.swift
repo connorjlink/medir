@@ -8,7 +8,7 @@
 import Foundation
 import SwiftData
 
-enum MeasurementKind: String, CaseIterable, Identifiable {
+enum MeasurementKind: String, CaseIterable, Identifiable, Codable, Sendable {
     case distance
     case area
 

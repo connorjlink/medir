@@ -16,7 +16,7 @@ struct SeriesDetailRouterView: View {
     var body: some View {
         switch series.kind {
         case .distance:
-            DistanceSeriesDetailView(series: series)
+            DistanceSeriesDetailView(projectName: projectName, series: series)
         case .area:
             AreaSeriesDetailView(projectName: projectName, series: series)
         }
@@ -24,10 +24,12 @@ struct SeriesDetailRouterView: View {
 }
 
 struct DistanceSeriesDetailView: View {
+    let projectName: String
     @Bindable var series: MeasurementSeries
     @Environment(\.modelContext) private var modelContext
     @Environment(PersistenceStatus.self) private var persistenceStatus
     @State private var distanceText: String = ""
+    @State private var isStatisticsPresented: Bool = false
     @AppStorage("measurementUnit") private var measurementUnit = MeasurementUnit.feet.rawValue
 
     private var selectedUnit: MeasurementUnit {
@@ -53,7 +55,7 @@ struct DistanceSeriesDetailView: View {
                 return true
             },
             onOpenStatistics: {
-                
+                isStatisticsPresented = true
             }
         ) {
             VStack(spacing: 8) {
@@ -79,6 +81,16 @@ struct DistanceSeriesDetailView: View {
                         .strokeBorder(Color(.separator).opacity(0.45), lineWidth: 0.5)
                 )
             }
+        }
+        .sheet(isPresented: $isStatisticsPresented) {
+            DistanceStatisticsSheetView(
+                projectName: projectName,
+                series: series,
+                totalDistance: series.totalValue,
+                unit: selectedUnit
+            )
+            .presentationDetents([.medium, .large])
+            .presentationDragIndicator(.visible)
         }
     }
 }
@@ -198,17 +210,11 @@ struct AreaSeriesDetailView: View {
 }
 
 struct AreaStatisticsSheetView: View {
-    @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
-
     let projectName: String
     let series: MeasurementSeries
     let totalArea: Double
     let areaPerRoll: Double
     let unit: MeasurementUnit
-
-    @State private var isMessageComposerPresented: Bool = false
-    @State private var isMessageUnavailableAlertPresented: Bool = false
 
     private var rolls: Int {
         guard totalArea.isFinite, totalArea > 0, areaPerRoll.isFinite, areaPerRoll > 0 else { return 0 }
@@ -238,37 +244,93 @@ struct AreaStatisticsSheetView: View {
     }
 
     var body: some View {
+        MeasurementStatisticsSheetView(
+            title: "Area Statistics",
+            projectName: projectName,
+            seriesName: series.name,
+            measurementTitle: "Total area",
+            measurementValue: "\(formattedTotalArea) \(unit.areaLabel)",
+            shareMessage: shareMessageBody
+        ) {
+            Section("Estimated materials") {
+                LabeledContent("Area per roll") {
+                    Text("\(formattedAreaPerRoll) \(unit.areaLabel)")
+                        .monospacedDigit()
+                }
+                LabeledContent(rolls == 1 ? "Roll" : "Rolls", value: "\(rolls)")
+                LabeledContent(squares == 1 ? "Square" : "Squares", value: "\(squares)")
+            }
+        }
+    }
+}
+
+struct DistanceStatisticsSheetView: View {
+    let projectName: String
+    let series: MeasurementSeries
+    let totalDistance: Double
+    let unit: MeasurementUnit
+
+    private var formattedTotalDistance: String {
+        totalDistance.formatted(.number.precision(.fractionLength(0...2)))
+    }
+
+    private var shareMessageBody: String {
+        """
+        \(projectName): \(series.name)
+        \(formattedTotalDistance) \(unit.label)
+        """
+    }
+
+    var body: some View {
+        MeasurementStatisticsSheetView(
+            title: "Distance Statistics",
+            projectName: projectName,
+            seriesName: series.name,
+            measurementTitle: "Total distance",
+            measurementValue: "\(formattedTotalDistance) \(unit.label)",
+            shareMessage: shareMessageBody
+        ) {
+            EmptyView()
+        }
+    }
+}
+
+private struct MeasurementStatisticsSheetView<AdditionalSections: View>: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
+
+    let title: String
+    let projectName: String
+    let seriesName: String
+    let measurementTitle: String
+    let measurementValue: String
+    let shareMessage: String
+    @ViewBuilder let additionalSections: () -> AdditionalSections
+    @State private var isMessageComposerPresented = false
+    @State private var isMessageUnavailableAlertPresented = false
+
+    var body: some View {
         NavigationStack {
             List {
                 Section("Measurement") {
                     LabeledContent("Project", value: projectName)
-                    LabeledContent("Series", value: series.name)
-                    LabeledContent("Total area") {
-                        Text("\(formattedTotalArea) \(unit.areaLabel)")
+                    LabeledContent("Series", value: seriesName)
+                    LabeledContent(measurementTitle) {
+                        Text(measurementValue)
                             .monospacedDigit()
                     }
                 }
 
-                Section("Estimated materials") {
-                    LabeledContent("Area per roll") {
-                        Text("\(formattedAreaPerRoll) \(unit.areaLabel)")
-                            .monospacedDigit()
-                    }
-                    LabeledContent(rolls == 1 ? "Roll" : "Rolls", value: "\(rolls)")
-                    LabeledContent(squares == 1 ? "Square" : "Squares", value: "\(squares)")
-                }
+                additionalSections()
             }
             .listStyle(.insetGrouped)
-            .navigationTitle("Area Statistics")
+            .navigationTitle(title)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    Button {
+                    StatisticsMessageShareButton {
                         shareViaMessages()
-                    } label: {
-                        Image(systemName: "square.and.arrow.up")
                     }
-                    .accessibilityLabel("Share Area Statistics")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") {
@@ -278,16 +340,16 @@ struct AreaStatisticsSheetView: View {
             }
         }
         .sheet(isPresented: $isMessageComposerPresented) {
-            MessageComposeView(body: shareMessageBody)
+            MessageComposeView(body: shareMessage)
                 .ignoresSafeArea()
         }
         .alert("Messages Unavailable", isPresented: $isMessageUnavailableAlertPresented) {
             Button("Copy Message") {
-                UIPasteboard.general.string = shareMessageBody
+                UIPasteboard.general.string = shareMessage
             }
             Button("OK", role: .cancel) {}
         } message: {
-            Text("Messages is not configured on this device. You can copy the formatted summary instead:\n\n\(shareMessageBody)")
+            Text("Messages is not configured on this device. You can copy the formatted summary instead:\n\n\(shareMessage)")
         }
     }
 
@@ -297,7 +359,7 @@ struct AreaStatisticsSheetView: View {
             return
         }
 
-        if let smsURL = makeSMSURL(body: shareMessageBody), UIApplication.shared.canOpenURL(smsURL) {
+        if let smsURL = makeSMSURL(body: shareMessage), UIApplication.shared.canOpenURL(smsURL) {
             openURL(smsURL)
             return
         }
@@ -311,8 +373,19 @@ struct AreaStatisticsSheetView: View {
         components.queryItems = [URLQueryItem(name: "body", value: body)]
         return components.url
     }
-
 }
+
+private struct StatisticsMessageShareButton: View {
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            Image(systemName: "square.and.arrow.up")
+        }
+        .accessibilityLabel("Share Statistics")
+    }
+}
+
 
 private struct UnitAwareMeasurementField: View {
     @Binding var text: String
