@@ -22,6 +22,29 @@ enum MeasurementKind: String, CaseIterable, Identifiable, Codable, Sendable {
     }
 }
 
+struct AreaMaterialEstimate {
+    let rolls: Int
+    let squares: Int
+
+    init(totalArea: Double, areaPerRoll: Double) {
+        guard totalArea.isFinite, totalArea > 0, areaPerRoll.isFinite, areaPerRoll > 0 else {
+            rolls = 0
+            squares = 0
+            return
+        }
+
+        let estimatedRolls = ceil(totalArea / areaPerRoll)
+        guard estimatedRolls < Double(Int.max) else {
+            rolls = Int.max
+            squares = Int.max / 3 + (Int.max % 3 == 0 ? 0 : 1)
+            return
+        }
+
+        rolls = Int(estimatedRolls)
+        squares = rolls / 3 + (rolls % 3 == 0 ? 0 : 1)
+    }
+}
+
 @Model
 final class Project: Identifiable, Hashable {
     var id: UUID = UUID()

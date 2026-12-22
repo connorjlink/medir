@@ -5,7 +5,6 @@
 //  Created by Connor Link on 12/17/26.
 //
 
-import MessageUI
 import SwiftUI
 import SwiftData
 
@@ -22,7 +21,6 @@ struct SeriesDetailRouterView: View {
         }
     }
 }
-
 struct DistanceSeriesDetailView: View {
     let projectName: String
     @Bindable var series: MeasurementSeries
@@ -216,14 +214,8 @@ struct AreaStatisticsSheetView: View {
     let areaPerRoll: Double
     let unit: MeasurementUnit
 
-    private var rolls: Int {
-        guard totalArea.isFinite, totalArea > 0, areaPerRoll.isFinite, areaPerRoll > 0 else { return 0 }
-        return Int(ceil(totalArea / areaPerRoll))
-    }
-
-    private var squares: Int {
-        guard rolls > 0 else { return 0 }
-        return Int(ceil(Double(rolls) / 3.0))
+    private var materialEstimate: AreaMaterialEstimate {
+        AreaMaterialEstimate(totalArea: totalArea, areaPerRoll: areaPerRoll)
     }
 
     private var formattedTotalArea: String {
@@ -238,8 +230,8 @@ struct AreaStatisticsSheetView: View {
         """
         \(projectName): \(series.name)
         \(formattedTotalArea) \(unit.areaLabel)
-        \(rolls) rolls
-        \(squares) squares
+        \(materialEstimate.rolls) rolls
+        \(materialEstimate.squares) squares
         """
     }
 
@@ -257,8 +249,8 @@ struct AreaStatisticsSheetView: View {
                     Text("\(formattedAreaPerRoll) \(unit.areaLabel)")
                         .monospacedDigit()
                 }
-                LabeledContent(rolls == 1 ? "Roll" : "Rolls", value: "\(rolls)")
-                LabeledContent(squares == 1 ? "Square" : "Squares", value: "\(squares)")
+                LabeledContent(materialEstimate.rolls == 1 ? "Roll" : "Rolls", value: "\(materialEstimate.rolls)")
+                LabeledContent(materialEstimate.squares == 1 ? "Square" : "Squares", value: "\(materialEstimate.squares)")
             }
         }
     }
@@ -297,7 +289,6 @@ struct DistanceStatisticsSheetView: View {
 
 private struct MeasurementStatisticsSheetView<AdditionalSections: View>: View {
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
 
     let title: String
     let projectName: String
@@ -306,8 +297,6 @@ private struct MeasurementStatisticsSheetView<AdditionalSections: View>: View {
     let measurementValue: String
     let shareMessage: String
     @ViewBuilder let additionalSections: () -> AdditionalSections
-    @State private var isMessageComposerPresented = false
-    @State private var isMessageUnavailableAlertPresented = false
 
     var body: some View {
         NavigationStack {
@@ -328,9 +317,7 @@ private struct MeasurementStatisticsSheetView<AdditionalSections: View>: View {
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
-                    StatisticsMessageShareButton {
-                        shareViaMessages()
-                    }
+                    MessageShareButton(message: shareMessage, title: "Share Statistics")
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button("Done") {
@@ -339,53 +326,8 @@ private struct MeasurementStatisticsSheetView<AdditionalSections: View>: View {
                 }
             }
         }
-        .sheet(isPresented: $isMessageComposerPresented) {
-            MessageComposeView(body: shareMessage)
-                .ignoresSafeArea()
-        }
-        .alert("Messages Unavailable", isPresented: $isMessageUnavailableAlertPresented) {
-            Button("Copy Message") {
-                UIPasteboard.general.string = shareMessage
-            }
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("Messages is not configured on this device. You can copy the formatted summary instead:\n\n\(shareMessage)")
-        }
-    }
-
-    private func shareViaMessages() {
-        if MFMessageComposeViewController.canSendText() {
-            isMessageComposerPresented = true
-            return
-        }
-
-        if let smsURL = makeSMSURL(body: shareMessage), UIApplication.shared.canOpenURL(smsURL) {
-            openURL(smsURL)
-            return
-        }
-
-        isMessageUnavailableAlertPresented = true
-    }
-
-    private func makeSMSURL(body: String) -> URL? {
-        var components = URLComponents()
-        components.scheme = "sms"
-        components.queryItems = [URLQueryItem(name: "body", value: body)]
-        return components.url
     }
 }
-
-private struct StatisticsMessageShareButton: View {
-    let action: () -> Void
-
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: "square.and.arrow.up")
-        }
-        .accessibilityLabel("Share Statistics")
-    }
-}
-
 
 private struct UnitAwareMeasurementField: View {
     @Binding var text: String
@@ -406,38 +348,5 @@ private struct UnitAwareMeasurementField: View {
                         .padding(.trailing, 18)
                 }
             }
-    }
-}
-
-private struct MessageComposeView: UIViewControllerRepresentable {
-    let body: String
-    @Environment(\.dismiss) private var dismiss
-
-    func makeCoordinator() -> Coordinator {
-        Coordinator(dismiss: dismiss)
-    }
-
-    func makeUIViewController(context: Context) -> MFMessageComposeViewController {
-        let controller = MFMessageComposeViewController()
-        controller.body = body
-        controller.messageComposeDelegate = context.coordinator
-        return controller
-    }
-
-    func updateUIViewController(_ uiViewController: MFMessageComposeViewController, context: Context) {}
-
-    final class Coordinator: NSObject, MFMessageComposeViewControllerDelegate {
-        let dismiss: DismissAction
-
-        init(dismiss: DismissAction) {
-            self.dismiss = dismiss
-        }
-
-        func messageComposeViewController(
-            _ controller: MFMessageComposeViewController,
-            didFinishWith result: MessageComposeResult
-        ) {
-            dismiss()
-        }
     }
 }

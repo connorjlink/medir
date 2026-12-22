@@ -25,6 +25,7 @@ struct ManagedEntityListView<Item: PersistentModel, RowContent: View, TrailingTo
     let onCreate: (@escaping (Item) -> Void) -> Void
     let finalizeItem: (Item, [Item]) -> Void
     let shareItem: ((Item) -> MedirArchiveFile)?
+    let shareSummary: ((Item) -> String)?
     let onDelete: (Item) -> Void
     let onSelect: (Item) -> Void
     let rowContent: (Item, FocusState<Item.ID?>.Binding, @escaping () -> Void) -> RowContent
@@ -32,6 +33,7 @@ struct ManagedEntityListView<Item: PersistentModel, RowContent: View, TrailingTo
 
     @State private var searchText: String = ""
     @State private var itemPendingDeletion: Item?
+    @State private var messagePendingShare: ShareableMessage?
     @State private var isDeleteDialogPresented: Bool = false
     @State private var lastEditDismissDate: Date = .distantPast
     @FocusState private var focusedItemID: Item.ID?
@@ -49,6 +51,7 @@ struct ManagedEntityListView<Item: PersistentModel, RowContent: View, TrailingTo
         onCreate: @escaping (@escaping (Item) -> Void) -> Void,
         finalizeItem: @escaping (Item, [Item]) -> Void,
         shareItem: ((Item) -> MedirArchiveFile)? = nil,
+        shareSummary: ((Item) -> String)? = nil,
         onDelete: @escaping (Item) -> Void = { _ in },
         onSelect: @escaping (Item) -> Void = { _ in },
         @ViewBuilder rowContent: @escaping (Item, FocusState<Item.ID?>.Binding, @escaping () -> Void) -> RowContent,
@@ -65,6 +68,7 @@ struct ManagedEntityListView<Item: PersistentModel, RowContent: View, TrailingTo
         self.onCreate = onCreate
         self.finalizeItem = finalizeItem
         self.shareItem = shareItem
+        self.shareSummary = shareSummary
         self.onDelete = onDelete
         self.onSelect = onSelect
         self.rowContent = rowContent
@@ -132,6 +136,10 @@ struct ManagedEntityListView<Item: PersistentModel, RowContent: View, TrailingTo
             .onChange(of: focusedItemID) { oldID, newID in
                 handleFocusChange(from: oldID, to: newID)
             }
+            .sheet(item: $messagePendingShare) { message in
+                MessageComposeView(body: message.body)
+                    .ignoresSafeArea()
+            }
     }
 
     private func handleFocusChange(from oldID: Item.ID?, to newID: Item.ID?) {
@@ -189,6 +197,16 @@ struct ManagedEntityListView<Item: PersistentModel, RowContent: View, TrailingTo
                                 }
                                 .tint(.accentColor)
                             }
+
+                            if let shareSummary {
+                                Button {
+                                    messagePendingShare = ShareableMessage(body: shareSummary(item))
+                                } label: {
+                                    Image(systemName: "doc.text")
+                                }
+                                .tint(.green)
+                                .accessibilityLabel("Share Summary")
+                            }
                         }
                     }
                 }
@@ -205,6 +223,11 @@ struct ManagedEntityListView<Item: PersistentModel, RowContent: View, TrailingTo
         .scrollEdgeEffectStyle(.hard, for: .bottom)
         .frame(maxWidth: horizontalSizeClass == .regular ? 840 : .infinity)
         .frame(maxWidth: .infinity)
+    }
+
+    private struct ShareableMessage: Identifiable {
+        let id = UUID()
+        let body: String
     }
 
     @ViewBuilder

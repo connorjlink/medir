@@ -8,10 +8,12 @@ Measure and compute distances and areas for grading, laying sod, and other lands
 Projects can be exported as versioned `.medir` archives from the project list.
 Archives include all measurement series, measurements, and correction values,
 and can be imported from the app's import button or by opening a shared archive.
+The project list also offers a formatted project summary that can be sent via
+Messages.
 
 ## Planned Features
 - ~~Serialization/deserialization- and ShareLink-based project sharing~~ [COMPLETE]
-- Typeset exports for billing automation
+- ~~Typeset exports for billing automation~~ [COMPLETE]
 
 ## Known Issues
 None currently

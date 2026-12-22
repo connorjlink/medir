@@ -17,6 +17,12 @@ struct ContentView: View {
     @State private var isSettingsPresented = false
     @State private var isArchiveImporterPresented = false
     @State private var importNotice: ImportNotice?
+    @AppStorage("measurementUnit") private var measurementUnit = MeasurementUnit.feet.rawValue
+    @AppStorage("squareUnitsPerRoll") private var squareUnitsPerRoll = 100.0
+
+    private var selectedUnit: MeasurementUnit {
+        MeasurementUnit.storedValue(measurementUnit)
+    }
 
     var body: some View {
         NavigationStack {
@@ -42,6 +48,7 @@ struct ContentView: View {
                     project.markModified()
                 },
                 shareItem: { MedirArchiveFile(project: $0) },
+                shareSummary: { projectSummary(for: $0) },
                 onSelect: { project in
                     selectedProject = project
                 },
@@ -157,6 +164,44 @@ struct ContentView: View {
                 message: error.localizedDescription
             )
         }
+    }
+
+    private func projectSummary(for project: Project) -> String {
+        let seriesSummaries = (project.series ?? [])
+            .sorted { $0.lastModified > $1.lastModified }
+            .map { series in
+                switch series.kind {
+                case .distance:
+                    let total = series.totalValue.formatted(.number.precision(.fractionLength(0...2)))
+                    return """
+                    \(series.name) — Distance
+                    Total distance: \(total) \(selectedUnit.label)
+                    """
+                case .area:
+                    let total = series.totalValue.formatted(.number.precision(.fractionLength(0...2)))
+                    let estimate = AreaMaterialEstimate(
+                        totalArea: series.totalValue,
+                        areaPerRoll: squareUnitsPerRoll
+                    )
+                    let rollLabel = estimate.rolls == 1 ? "roll" : "rolls"
+                    let squareLabel = estimate.squares == 1 ? "square" : "squares"
+                    return """
+                    \(series.name) — Area
+                    Total area: \(total) \(selectedUnit.areaLabel)
+                    Estimated materials: \(estimate.rolls) \(rollLabel), \(estimate.squares) \(squareLabel)
+                    """
+                }
+            }
+
+        let sections = seriesSummaries.isEmpty
+            ? "No measurement series recorded."
+            : seriesSummaries.joined(separator: "\n\n")
+        return """
+        PROJECT SUMMARY
+        \(project.name)
+
+        \(sections)
+        """
     }
 
     private func ensureUniqueIdentifiers(in importedProject: Project, against existingProjects: [Project]) {
